@@ -66,6 +66,32 @@ so read each region before you change the lexer. Known differences by design (do
 blocks in Markdown) and known grammar gaps are at the top of the script. Run it after you change
 the lexer, on repos that use the languages you changed.
 
+## Headings, sections and rendered files
+
+`packages/core/src/markdown.ts` finds the headings with [micromark](https://github.com/micromark/micromark),
+a CommonMark parser, and its table extension. It uses the parser events only for the place, the
+level and the source text of each heading. The slug rules are our own code, and so is the front
+matter. esbuild bundles micromark into the CLI and the extension, so its license is in
+`THIRD-PARTY-NOTICES`.
+
+A stamp hashes lines of the text, not parser output: the headings give only the first and the last
+line of a section (`sectionLines` in `stamp.ts`). So a new parser version changes a stamp only if
+it moves a heading. Line numbers count `\n` only, as `stampLines` does, not the lone `\r` that
+micromark also takes as a line end.
+
+For a file that a `render` rule of the config names, `Repo` gets the text from the command of the
+rule (`renderWithCommand` in `repo.ts`), and the headings and stamps come from that text. The
+extension opens its repos with no renderer, so that opening a folder starts no program. `Repo.sourceStamp`
+is the stamp of interref 0.5, for `stamp --migrate`.
+
+`check` still accepts a stamp of interref 0.5 on a ref with a heading (the `whole` case in
+`checkRef`). This is temporary. To remove it, delete that case and the `whole-file-stamp` rule, which
+is off by default (`RULES_OFF_BY_DEFAULT`) and which `check --strict` turns on.
+
+The CLI gives `Repo` a renderer that runs a command only when the user trusts it
+(`packages/cli/src/trust.ts`). It asks in the terminal with synchronous reads, because `Repo`
+renders in the middle of a synchronous scan.
+
 ## CLI
 
 `pnpm build` writes the CLI and `@interref/core` into one file, `packages/cli/dist/interref.mjs`.

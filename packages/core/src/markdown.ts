@@ -1,8 +1,12 @@
 /**
- * Markdown headings and their GitHub slugs. This is a line scanner, not a full CommonMark parser:
- * it knows ATX and setext headings, front matter, fenced code and multi-line HTML comments, which
- * covers the places where a `#` line is not a heading.
+ * Markdown headings and their GitHub slugs. The CommonMark parser micromark finds the headings, with
+ * the table extension of GitHub Flavored Markdown, so that a `#` line in a code block, an HTML block
+ * or a comment is not a heading, and a `---` line after a table is not a setext underline. The slug
+ * rules are those of GitHub.
  */
+
+import { parse, postprocess, preprocess } from "micromark";
+import { gfmTable } from "micromark-extension-gfm-table";
 
 export interface Heading {
   /** 1 to 6. */
@@ -11,8 +15,10 @@ export interface Heading {
   readonly text: string;
   /** The GitHub anchor, unique in the file. */
   readonly slug: string;
-  /** 1-based line of the heading (the text line, for a setext heading). */
+  /** 1-based line of the heading (the first text line, for a setext heading). Only `\n` ends a line. */
   readonly line: number;
+  /** Whether the heading is in a block quote or a list item. Such a heading does not end a section. */
+  readonly nested: boolean;
 }
 
 const MARKDOWN_EXTENSIONS = [".md", ".markdown", ".mdown", ".mkd"];
@@ -100,70 +106,48 @@ export function renderHeadingText(source: string): string {
   return text.trim();
 }
 
-const ATX = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$/u;
-const ATX_CLOSING = /(?:^|[ \t]+)#+$/u;
-const SETEXT = /^ {0,3}(=+|-+)[ \t]*$/u;
-const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/u;
-// Lines that start a block other than a paragraph, so a setext underline after them is not one.
-const NOT_PARAGRAPH = /^ {0,3}(?:[>#|]|[-*+][ \t]|\d{1,9}[.)][ \t]|<)|^(?: {4}|\t)/u;
+/** A YAML front matter: `---` on the first line, up to a line `---` or `...`. */
+const FRONT_MATTER = /^---\r?\n(?:[^\n]*\n)*?(?:---|\.\.\.)\r?(?=\n|$)/u;
 
-/** Returns the headings of a Markdown file with their slugs. */
+/** The blocks that hold other blocks. A heading in one of them is `nested`. */
+const CONTAINERS: ReadonlySet<string> = new Set(["blockQuote", "listOrdered", "listUnordered"]);
+
+/** Returns the headings of a Markdown file with their slugs, in the order of the file. */
 export function extractHeadings(markdown: string): Heading[] {
-  const lines = markdown.split(/\r?\n/u);
+  // The front matter is not Markdown. Its line breaks stay, so that the lines keep their numbers.
+  const text = markdown.replace(/^\uFEFF/u, "").replace(FRONT_MATTER, (front) => front.replace(/[^\r\n]+/gu, ""));
+  const events = postprocess(parse({ extensions: [gfmTable()] }).document().write(preprocess()(text, undefined, true)));
   const headings: Heading[] = [];
   const slugger = new Slugger();
-  const add = (level: number, source: string, line: number): void => {
-    const text = renderHeadingText(source);
-    headings.push({ level, text, slug: slugger.slug(text), line });
+  // micromark also ends a line at a lone `\r`. The stamps do not (see `stampLines`), so count `\n`.
+  let line = 1;
+  let counted = 0;
+  const lineAt = (offset: number): number => {
+    for (let at = text.indexOf("\n", counted); at >= 0 && at < offset; at = text.indexOf("\n", at + 1)) {
+      line++;
+      counted = at + 1;
+    }
+    return line;
   };
-
-  let i = 0;
-  if (lines[0] === "---") {
-    const end = lines.findIndex((line, n) => n > 0 && (line === "---" || line === "..."));
-    if (end > 0) i = end + 1;
-  }
-
-  let paragraph: { start: number; lines: string[] } | undefined;
-  for (; i < lines.length; i++) {
-    const line = lines[i] ?? "";
-
-    const fence = FENCE_OPEN.exec(line);
-    if (fence?.[1] !== undefined && !(fence[1].startsWith("`") && (fence[2] ?? "").includes("`"))) {
-      const marker = fence[1];
-      const close = new RegExp(`^ {0,3}${marker.charAt(0)}{${marker.length},}[ \\t]*$`, "u");
-      while (i + 1 < lines.length && !close.test(lines[i + 1] ?? "")) i++;
-      i++;
-      paragraph = undefined;
-      continue;
-    }
-
-    if (/^ {0,3}<!--/u.test(line) && !line.includes("-->")) {
-      while (i + 1 < lines.length && !(lines[i + 1] ?? "").includes("-->")) i++;
-      i++;
-      paragraph = undefined;
-      continue;
-    }
-
-    const atx = ATX.exec(line);
-    if (atx?.[1] !== undefined) {
-      add(atx[1].length, (atx[2] ?? "").replace(ATX_CLOSING, ""), i + 1);
-      paragraph = undefined;
-      continue;
-    }
-
-    const setext = SETEXT.exec(line);
-    if (setext?.[1] !== undefined) {
-      // With no paragraph above, this is a thematic break, not an underline.
-      if (paragraph !== undefined) {
-        add(setext[1].startsWith("=") ? 1 : 2, paragraph.lines.join("\n"), paragraph.start);
+  let depth = 0;
+  let open: { level: number; source: string; line: number; nested: boolean } | undefined;
+  for (const [kind, token, context] of events) {
+    const type: string = token.type;
+    if (CONTAINERS.has(type)) depth += kind === "enter" ? 1 : -1;
+    else if (type === "atxHeading" || type === "setextHeading") {
+      if (kind === "enter") open = { level: 0, source: "", line: lineAt(token.start.offset), nested: depth > 0 };
+      else if (open !== undefined) {
+        const source = open.source.split(/\r\n?|\n/u).map((part) => part.trim()).join("\n");
+        const rendered = renderHeadingText(source);
+        headings.push({ level: open.level, text: rendered, slug: slugger.slug(rendered), line: open.line, nested: open.nested });
+        open = undefined;
       }
-      paragraph = undefined;
-      continue;
+    } else if (kind === "enter" && open !== undefined) {
+      // An ATX heading can have a closing sequence too: the first one gives the level.
+      if (type === "atxHeadingSequence" && open.level === 0) open.level = token.end.offset - token.start.offset;
+      else if (type === "setextHeadingLineSequence") open.level = context.sliceSerialize(token).startsWith("=") ? 1 : 2;
+      else if (type === "atxHeadingText" || type === "setextHeadingText") open.source = context.sliceSerialize(token);
     }
-
-    if (line.trim() === "") paragraph = undefined;
-    else if (paragraph !== undefined) paragraph.lines.push(line.trim());
-    else if (!NOT_PARAGRAPH.test(line)) paragraph = { start: i + 1, lines: [line.trim()] };
   }
   return headings;
 }

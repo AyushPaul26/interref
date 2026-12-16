@@ -8,13 +8,18 @@ import {
   ConfigError,
   GitError,
   graphView,
+  parseFragment,
+  readTextFromDisk,
   RefGraph,
+  RenderError,
   Repo,
   scanRepo,
+  similarSlugs,
   toDot,
   toDrawio,
   toMermaid,
   type RefRecord,
+  type ResolvedTarget,
 } from "@interref/core";
 import {
   contextBlock,
@@ -25,9 +30,11 @@ import {
   recordJson,
   refJson,
   sarif,
+  sectionOf,
   type ContextOptions,
   type JsonValue,
 } from "./format.js";
+import { trustingRenderer } from "./trust.js";
 import {
   compareVersions,
   installedExtension,
@@ -61,7 +68,10 @@ Options:
   -T N, --show-target N        Show N lines of the target, from the heading or the top
       --format F               text | json | ndjson, plus sarif for check; dot | mermaid | json | drawio for graph
       --add P                  stamp: also stamp the P: refs that have no stamp (repeat for more protocols)
-      --to <file>              stamp: only the refs to that file and its headings
+      --to <file>#<heading>    stamp: only the refs to that heading (--to <file>: to the file or its headings)
+      --migrate                stamp: only the stamps of interref 0.5 that are current, as stamps of this version
+      --strict                 check: a stamp of interref 0.5 on a ref with a heading is an error (whole-file-stamp)
+      --trust                  Run the render commands of the config file without the question
       --editor CMD             install-extension: the editor's command (default code; also cursor, windsurf, codium)
       --prerelease             install-extension: also use prereleases
       --check                  install-extension: only tell if an update is available
@@ -76,10 +86,14 @@ links and backlinks also exit 1 when a ref that they list is broken.
 Once a day, the CLI asks npm for a newer stable version. INTERREF_NO_UPDATE_CHECK=1 turns this off.
 A ref starts with a protocol name from the config file: iref: or sync: by default.
 Only heading fragments (#some-heading) are supported for now. iref is a short name for interref.
-A ref can end in a stamp, @ and 8 hex digits of the SHA-256 of its target file's text (iref:/a.md#b@3f9a1c2e).
-The stamp covers the whole file, also when the ref has a heading. check fails when the file changes;
-stamp writes the new stamp once you have checked the ref. Stamp only the refs that you checked:
---to keeps the refs to one file.
+A ref can end in a stamp, @ and 8 hex digits of the SHA-256 of its target's text (iref:/a.md#b@3f9a1c2e).
+With a heading, the stamp covers the section of that heading; without one, the whole file.
+check fails when the target changes; stamp writes the new stamp once you have checked the ref.
+Stamp only the refs that you checked: --to keeps the refs to one file or heading.
+A stamp of interref 0.5 covers the whole file also with a heading. check accepts it while the file is
+the same, but this support is temporary: run stamp --migrate, then use check --strict.
+The config file can name a command that renders template files: their stamps cover the rendered text.
+The command runs only after you confirm in a terminal, one time, that you trust it in this repo, or with --trust.
 
 The guide is an Agent Skill file. Read it for best practices, or save it as a skill, for example
   ${NAME} --guide > .claude/skills/iref/SKILL.md or ${NAME} --guide > .agents/skills/iref/SKILL.md
@@ -97,6 +111,9 @@ const OPTIONS = {
   format: { type: "string" },
   to: { type: "string" },
   add: { type: "string", multiple: true },
+  migrate: { type: "boolean" },
+  strict: { type: "boolean" },
+  trust: { type: "boolean" },
   editor: { type: "string" },
   prerelease: { type: "boolean" },
   check: { type: "boolean" },
@@ -287,34 +304,45 @@ function commandCheck(repo: Repo, values: Values, positionals: readonly string[]
   const outputFormat = format(values.format, ["text", "json", "ndjson", "sarif"] as const);
   // With -, an empty list checks nothing; with no arguments, the whole repo.
   const roots = positionals.length === 0 ? undefined : repoPaths(repo, positionals);
-  const scan = scanRepo(repo, under(roots));
+  const scan = scanRepo(repo, under(roots), { strict: values.strict === true });
   const problems = scan.records.filter((record) => record.status !== "ok");
   const errors = problems.filter((record) => record.status === "error").length;
-  // A file that changed since a stamp, and every ref in the repo to it or to one of its headings:
-  // each one may need the change.
-  const changed = (record: RefRecord): string | undefined => (record.rule === "stale-stamp" ? record.targetPath : undefined);
+  // A section that changed since a stamp, and every ref in the repo to it, to a section in it or
+  // around it, or to its whole file: each one may need the change.
+  const changed = (record: RefRecord): ResolvedTarget | undefined =>
+    record.rule === "stale-stamp" ? record.target : undefined;
   const all = roots !== undefined && problems.some((record) => changed(record) !== undefined) ? scanRepo(repo).records : scan.records;
-  const refsTo = (path: string): RefRecord[] => all.filter((ref) => ref.target?.path === path && ref.target.kind === "file");
+  const lines = (target: ResolvedTarget): { first: number; last: number } | undefined =>
+    repo.section(target.path, target.fragment?.slug);
+  const refsTo = (section: ResolvedTarget): RefRecord[] => {
+    const outer = lines(section);
+    return all.filter((ref) => {
+      if (ref.target?.path !== section.path || ref.target.kind !== "file" || outer === undefined) return false;
+      // Sections are nested, so two that share a line are the same, or one is in the other.
+      const inner = lines(ref.target);
+      return inner !== undefined && inner.first < outer.last && outer.first < inner.last;
+    });
+  };
 
   if (outputFormat === "sarif") console.log(JSON.stringify(sarif(problems), null, 2));
   else if (outputFormat !== "text") {
     const json = problems.map((record) => {
-      const path = changed(record);
-      return path === undefined ? recordJson(record) : { ...recordJson(record), refs: refsTo(path).map(refJson) };
+      const section = changed(record);
+      return section === undefined ? recordJson(record) : { ...recordJson(record), refs: refsTo(section).map(refJson) };
     });
     printJson(json, outputFormat);
   } else {
     const context = contextOptions(values);
-    // The refs to a changed file show once, under its first stale stamp.
+    // The refs to a changed section show once, under its first stale stamp.
     const listed = new Set<string>();
     for (const record of problems) {
       console.log(problemLine(record));
       for (const extra of contextBlock(repo, record, context)) console.log(extra);
-      const path = changed(record);
-      if (path === undefined || listed.has(path)) continue;
-      listed.add(path);
-      console.log(`  refs to ${path}:`);
-      for (const ref of refsTo(path)) console.log(`    ${location(ref)}  ${ref.raw}`);
+      const section = changed(record);
+      if (section === undefined || listed.has(sectionOf(section))) continue;
+      listed.add(sectionOf(section));
+      console.log(`  refs to ${sectionOf(section)}:`);
+      for (const ref of refsTo(section)) console.log(`    ${location(ref)}  ${ref.raw}`);
     }
     const warnings = problems.length - errors;
     const parts = [plural(errors, "broken ref")];
@@ -324,20 +352,30 @@ function commandCheck(repo: Repo, values: Values, positionals: readonly string[]
   return errors > 0 ? 1 : 0;
 }
 
-/** The file of `stamp --to`. A heading is an error: a stamp covers the whole file. */
-function stampTarget(repo: Repo, argument: string): string {
+/** The target of `stamp --to`: a file, and the slug of one of its headings after `#`. */
+function stampTarget(repo: Repo, argument: string): { path: string; slug?: string } {
   const hash = argument.indexOf("#");
-  const path = repo.relative(resolve(hash < 0 ? argument : argument.slice(0, hash)));
-  if (hash >= 0 && path !== undefined && repo.kind(path) === "file") {
-    throw new UsageError(`--to ${argument}: give the file without #heading, since a stamp covers the whole file`);
+  const path = repoPath(repo, hash < 0 ? argument : argument.slice(0, hash));
+  if (hash < 0) return { path };
+  const fragment = parseFragment(argument.slice(hash + 1));
+  if (!fragment.ok) throw new UsageError(`--to ${argument}: ${fragment.problem.message}`);
+  const { slug } = fragment.value;
+  const slugs = repo.headings(path).map((heading) => heading.slug);
+  if (!slugs.includes(slug)) {
+    const near = similarSlugs(slug, slugs)[0];
+    throw new UsageError(`--to ${argument}: no heading #${slug} in ${path}${near === undefined ? "" : `; did you mean #${near}?`}`);
   }
-  return repoPath(repo, argument);
+  return { path, slug };
 }
 
 /**
  * Writes the current stamp of the target into each stamped ref in the paths, and into the refs of
- * the `--add` protocols that have none. `--to` keeps only the refs to one file. A broken
+ * the `--add` protocols that have none. `--to` keeps only the refs to one file or heading. A broken
  * ref is not stamped: it shows as in `check`.
+ *
+ * `--migrate` is for a repo that comes from interref 0.5, where a stamp covered the whole target
+ * file, as its text is in the repo. It writes the stamp of this version only where the old stamp is
+ * current, so that a target that changed since its stamp still shows in `check`.
  */
 function commandStamp(repo: Repo, values: Values, positionals: readonly string[]): number {
   format(values.format, ["text"] as const);
@@ -348,19 +386,22 @@ function commandStamp(repo: Repo, values: Values, positionals: readonly string[]
       throw new UsageError(`--add ${protocol}: the protocols are ${repo.config.protocols.join(", ")}`);
     }
   }
+  const migrate = values.migrate === true;
+  if (migrate && add.size > 0) throw new UsageError("--migrate takes no --add: it changes only the stamps that are there");
   const to = values.to === undefined ? undefined : stampTarget(repo, values.to);
   const wanted = (record: RefRecord): boolean =>
     (record.stamp !== undefined || add.has(record.raw.slice(0, record.raw.indexOf(":")))) &&
-    (to === undefined || record.targetPath === to);
+    (to === undefined || (record.targetPath === to.path && (to.slug === undefined || record.target?.fragment?.slug === to.slug)));
   const scan = scanRepo(repo, under(repoPaths(repo, positionals)));
   // The new stamps, by the file that holds the refs.
   const edits = new Map<string, { record: RefRecord; stamp: string }[]>();
   let broken = 0;
+  let left = 0;
   for (const record of scan.records) {
     if (!wanted(record)) continue;
     const target = record.target;
     const usable = record.status !== "error" || record.rule === "stale-stamp";
-    const stamp = usable && target?.kind === "file" ? repo.stamp(target.path) : undefined;
+    const stamp = usable && target?.kind === "file" ? repo.stamp(target.path, target.fragment?.slug) : undefined;
     if (stamp === undefined) {
       // A ref to a directory has no stamp; only a ref that already has one is an error.
       if (record.status === "error") {
@@ -370,6 +411,11 @@ function commandStamp(repo: Repo, values: Values, positionals: readonly string[]
       continue;
     }
     if (stamp === record.stamp) continue;
+    if (migrate && record.stamp !== repo.sourceStamp(target?.path ?? "")) {
+      console.log(`${location(record)}  ${record.raw}  not migrated: ${target?.path ?? ""} changed since this ref was stamped`);
+      left++;
+      continue;
+    }
     const list = edits.get(record.source.path) ?? [];
     list.push({ record, stamp });
     edits.set(record.source.path, list);
@@ -419,9 +465,10 @@ function commandStamp(repo: Repo, values: Values, positionals: readonly string[]
   }
   const parts = [`${plural(stamped, "ref")} stamped`];
   if (broken > 0) parts.push(plural(broken, "broken ref"));
+  if (left > 0) parts.push(`${plural(left, "ref")} not migrated`);
   if (refused > 0) parts.push(`${plural(refused, "file")} not stamped`);
   console.log(`${parts.join(", ")} (${plural(scan.records.length, "ref")} in ${plural(scan.filesScanned, "file")})`);
-  return broken > 0 || refused > 0 ? 1 : 0;
+  return broken > 0 || refused > 0 || left > 0 ? 1 : 0;
 }
 
 function commandGraph(repo: Repo, values: Values, positionals: readonly string[]): number {
@@ -496,7 +543,9 @@ async function main(argv: readonly string[]): Promise<number> {
   if (command === "install-extension") return commandInstallExtension(values, rest);
   const run = COMMANDS[command];
   if (run === undefined) throw new UsageError(`unknown command "${command}"`);
-  return run(await Repo.open(process.cwd()), values, rest);
+  if (values.strict === true && command !== "check") throw new UsageError("--strict is an option of check");
+  const renderer = trustingRenderer({ trust: values.trust === true, name: NAME });
+  return run(await Repo.open(process.cwd(), readTextFromDisk, renderer), values, rest);
 }
 
 main(process.argv.slice(2)).then(
@@ -506,7 +555,7 @@ main(process.argv.slice(2)).then(
     if (notice !== undefined) console.error(`\n${notice}`);
   },
   (error: unknown) => {
-    if (error instanceof UsageError || error instanceof GitError || error instanceof ConfigError || error instanceof UpdateError) {
+    if (error instanceof UsageError || error instanceof GitError || error instanceof ConfigError || error instanceof RenderError || error instanceof UpdateError) {
       console.error(`${NAME}: ${error.message}`);
       if (error instanceof UsageError) console.error(`Run ${NAME} --help for usage.`);
       process.exitCode = 2;

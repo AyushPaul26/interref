@@ -33,6 +33,22 @@ describe("parseConfig", () => {
     assert.throws(() => parseConfig('yaml-values = "model/**"'), ConfigError);
   });
 
+  it("reads render rules", () => {
+    const toml = 'exclude = ["a"]\n\n[[render]]\nfiles = ["docs/**/*.md"]\ncommand = ["python", "render.py"]\n\n[[render]]\nfiles = [\n  "x.md",\n]\ncommand = ["x"]\n';
+    const render = [
+      { files: ["docs/**/*.md"], command: ["python", "render.py"] },
+      { files: ["x.md"], command: ["x"] },
+    ];
+    assert.deepEqual(parseConfig(toml).render, render);
+    assert.deepEqual(parseConfig(JSON.stringify({ render }), "interref.json").render, render);
+    assert.deepEqual(parseConfig("").render, []);
+    assert.throws(() => parseConfig('[[render]]\nfiles = ["a"]\n'), /render needs command/u);
+    assert.throws(() => parseConfig('[[render]]\ncommand = ["a"]\n'), /render needs files/u);
+    assert.throws(() => parseConfig('[[render]]\nshell = "a"\n'), /unknown key shell/u);
+    assert.throws(() => parseConfig('{ "render": [{ "files": ["a"], "command": "x" }] }', "interref.json"), /command must be an array/u);
+    assert.throws(() => parseConfig('{ "render": {} }', "interref.json"), /render must be an array of objects/u);
+  });
+
   it("rejects unknown keys, rules and settings", () => {
     assert.throws(() => parseConfig("include = []"), ConfigError);
     assert.throws(() => parseConfig('[rules]\nline-reff = "off"'), ConfigError);
@@ -53,6 +69,7 @@ describe("parseConfig", () => {
       protocols: ["sync"],
       yamlValues: ["model/**"],
       rules: { "target-ignored": "off" },
+      render: [],
     });
     assert.deepEqual(parseConfig("{}", "interref.json"), DEFAULT_CONFIG);
   });

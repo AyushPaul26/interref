@@ -141,27 +141,32 @@ punctuation, change each space to `-`, and add `-1`, `-2` to repeated headings. 
 
 Line fragments (`#L42`, `#L40-L72`) and anchors (`#^name`) are errors (`unsupported-fragment`).
 
+interref finds the headings with a CommonMark parser, with the tables of GitHub Flavored Markdown.
+Thus a `#` line in a code block or an HTML block is not a heading, and a heading is what GitHub
+shows as one.
+
 Note: some site generators, for example MkDocs, make heading ids differently from GitHub. MkDocs
 merges repeated hyphens. Use the GitHub form. When a slug is wrong, `interref check` and the editor
 suggest the nearest correct slug.
 
 ### Stamps
 
-A stamp ends a ref: `@` and the first 8 hex digits of the SHA-256 of the target file's text. It
-records the text that someone checked the ref against. When that text changes, `interref check`
-fails on the ref (`stale-stamp`), so that someone reads the change and updates the file that holds
-the ref.
+A stamp ends a ref: `@` and the first 8 hex digits of the SHA-256 of the target's text. It records
+the text that someone checked the ref against. When that text changes, `interref check` fails on the
+ref (`stale-stamp`), so that someone reads the change and updates the file that holds the ref.
 
 ```typescript
 // TTL must match the docs: sync:/docs/auth.md#token-lifetime@f24671a0
 ```
 
-- The stamp always covers the whole file. A heading fragment does not change this: a change
-  anywhere in the file makes the stamp stale. A directory, or a file that is binary or cannot be
-  read, has no stamp (`invalid-stamp`).
+- With a heading fragment, the stamp covers the section: the heading and its subsections, up to the
+  next heading of the same or a higher level. A heading in a block quote or in a list item does not
+  end a section. Without a fragment, the stamp covers the whole file. A directory, or a file that is
+  binary or cannot be read, has no stamp (`invalid-stamp`).
+- For a file that the config [renders](#rendered-files), the stamp covers the rendered text.
 - A byte order mark, line ends, trailing spaces and blank lines do not count. Neither do stamps,
   refs in comments, comments that hold only refs, and the spaces next to them. Thus adding a ref to
-  a file, or stamping one, does not make the stamps of other refs to it stale.
+  a section, or stamping one, does not make the stamps of other refs to it stale.
 - The other text of comments counts, doc comments and docstrings too: a changed docstring makes the
   stamps of the refs to its file stale, also when the docstring holds a ref.
 - A ref without a stamp works as before: a change to its target does not fail the check.
@@ -178,22 +183,23 @@ src/auth/session.ts:1:29  sync:/docs/auth.md#token-lifetime  stamped @f24671a0
 2 refs stamped (3 refs in 3 files)
 ```
 
-After a change to the file, `interref check` shows each stale stamp. Under the first one of a file,
-it lists every ref in the repo to that file or to one of its headings, also those without a stamp:
+After a change to the section, `interref check` shows each stale stamp. Under the first one of a
+section, it lists every ref in the repo to that section, also those without a stamp, and the refs to
+a section in it or around it and to its whole file:
 
 ```console
 $ interref check
-config/auth.yaml:3:9  error  sync:/docs/auth.md#token-lifetime@f24671a0  docs/auth.md changed since this ref was stamped [stale-stamp]
-  refs to docs/auth.md:
+config/auth.yaml:3:9  error  sync:/docs/auth.md#token-lifetime@f24671a0  docs/auth.md#token-lifetime changed since this ref was stamped [stale-stamp]
+  refs to docs/auth.md#token-lifetime:
     config/auth.yaml:3:9  sync:/docs/auth.md#token-lifetime@f24671a0
     src/auth/notes.py:1:7  iref:/docs/auth.md#token-lifetime
     src/auth/session.ts:1:29  sync:/docs/auth.md#token-lifetime@f24671a0
-src/auth/session.ts:1:29  error  sync:/docs/auth.md#token-lifetime@f24671a0  docs/auth.md changed since this ref was stamped [stale-stamp]
+src/auth/session.ts:1:29  error  sync:/docs/auth.md#token-lifetime@f24671a0  docs/auth.md#token-lifetime changed since this ref was stamped [stale-stamp]
 2 broken refs (3 refs in 5 files)
 ```
 
 With `--format json`, each record has its `stamp`, and a stale one also has the list of `refs` to
-the file.
+the section.
 
 To see what changed, find the commit that wrote the stamp, then compare the target with it:
 
@@ -203,11 +209,11 @@ git diff <that commit> -- docs/auth.md
 ```
 
 Update each file in the list to agree with the new text. Then stamp only the refs that you
-checked: `--to` keeps the refs to one file and its headings. `--to` with a `#heading` is an error,
-because the stamp covers the whole file.
+checked: `--to` keeps the refs to one file, or to one heading with `#`. A heading that the file does
+not have is an error.
 
 ```console
-$ interref stamp src/auth/session.ts config/auth.yaml --to docs/auth.md
+$ interref stamp src/auth/session.ts config/auth.yaml --to docs/auth.md#token-lifetime
 config/auth.yaml:3:9  sync:/docs/auth.md#token-lifetime@f24671a0  @f24671a0 -> @9c41e7b2
 src/auth/session.ts:1:29  sync:/docs/auth.md#token-lifetime@f24671a0  @f24671a0 -> @9c41e7b2
 2 refs stamped (2 refs in 2 files)
@@ -216,6 +222,67 @@ src/auth/session.ts:1:29  sync:/docs/auth.md#token-lifetime@f24671a0  @f24671a0 
 A fix that `check` suggests for a moved file or heading keeps the stamp, so `check` still compares
 it with the new target. `stamp` does not write through a symlink (the file that it points to is
 stamped when it is in the paths too), and does not rewrite a file that is not valid UTF-8.
+
+#### Stamps from interref 0.5
+
+In interref 0.5, a stamp covered the whole target file, also in a ref with a heading. Such a stamp
+stays good while the file is the same, because the section is then the same too. When the file
+changes, `check` reports the ref, and `stamp` writes a stamp of the section.
+
+This support is temporary. A later release will remove it, and `check` will then report each such
+stamp as stale. Migrate the stamps now, as given below. After that, use `interref check --strict`,
+for example in CI: it reports a whole-file stamp on a ref with a heading as an error
+(`whole-file-stamp`), so that no old stamp comes back.
+
+To change all the old stamps at one time, first make `interref check` pass with interref 0.5. Then
+run this with the new version:
+
+```console
+$ interref stamp --migrate .
+```
+
+`--migrate` writes the new stamp only where the old stamp is current. It leaves a ref whose target
+changed since its stamp, tells you which, and exits 1. This command is necessary after you add a
+[`render`](#rendered-files) rule, because `check` does not accept an old stamp for a rendered file.
+
+### Rendered files
+
+Some Markdown files are templates: a build step puts values into them, for example with Jinja. The
+text in the repo then does not change when a value changes. A `render` rule in the
+[config file](#config-file) gives interref the rendered text of such files:
+
+```toml
+[[render]]
+files = ["docs/**/*.md"]
+command = ["python", "scripts/render.py"]
+```
+
+- interref runs the command in the repo root, without a shell, one time for all the files of the
+  rule. It does this only when a check needs the headings or a stamp of one of them.
+- The command gets the repo paths of the files on stdin, as a JSON array. It must print one JSON
+  object that gives the rendered text of each path: `{"docs/a.md": "# A\n..."}`.
+- The headings and the stamps of these files come from the rendered text. Thus a ref can point to
+  a heading that a template makes, and a stamp goes stale when a value in its section changes.
+- If the command fails, or gives no text for a file, interref stops with exit code 2. It does not
+  use the text in the repo, because the stamps of that text are different.
+- The rendered text must be the same on each computer for the same repo: do not put a date, an
+  absolute path or other local data in it.
+
+#### Trust
+
+A render command is a program that the repo's config names, so interref runs it only if you trust
+it in that repo:
+
+- In a terminal, interref shows the command and asks before it runs it. It keeps the answer "yes"
+  in `~/.config/interref/trusted.json` (or in `$XDG_CONFIG_HOME/interref/`), by repo root and
+  command. It asks again when the command in the config changes.
+- Without a terminal, for example in CI or in a git hook, interref cannot ask. If you did not
+  trust the command before, it stops with exit code 2.
+- `--trust` runs the command without the question, and records nothing. Use it in CI, where the
+  repo is your own: `interref check --trust`.
+
+The VS Code extension does not run the command: it finds the headings in the text of the repo
+file, and it does not check the stamps of rendered files.
 
 ## CLI
 
@@ -230,7 +297,7 @@ src/auth/session.ts:3:5  error  iref:/docs/auth.md#tokn  no heading #tokn in doc
 | Command                               | Output                                                                   |
 | ------------------------------------- | ------------------------------------------------------------------------ |
 | `interref check [<path>...]`          | Broken refs in the repo, or under the paths. Exit 1 if any.              |
-| `interref stamp <path>... [--to <file>]` | Write the current [stamp](#stamps) into the stamped refs in the paths, or only into those to `<file>` and its headings. `--add P` also stamps the `P:` refs that have none. |
+| `interref stamp <path>... [--to <file>] [--migrate]` | Write the current [stamp](#stamps) into the stamped refs in the paths, or only into those to `<file>` (or `<file>#<heading>`). `--add P` also stamps the `P:` refs that have none. |
 | `interref links <file>... [--to <file>]` | Refs that the files hold and where each one goes.                     |
 | `interref backlinks <path>...`        | Refs in the repo that point at the files or directories.                 |
 | `interref graph [<file>]`             | The link graph: `--format dot` (default), `mermaid`, `json` or `drawio`. |
@@ -344,12 +411,14 @@ source of the guide is [skills/iref/SKILL.md](skills/iref/SKILL.md).
 | `invalid-encoding`     | error   | The percent-encoding is bad.                                      |
 | `stale-stamp`          | error   | The target's text changed since the ref was stamped.              |
 | `invalid-stamp`        | error   | The stamp is on a directory, or on a file that is binary or cannot be read. |
+| `whole-file-stamp`     | off     | A [stamp from interref 0.5](#stamps-from-interref-05) on a ref with a heading covers the whole file. `check --strict` makes it an error. |
 | `target-ignored`       | warn    | The target is untracked or ignored by git.                        |
 
 ### Config file
 
-The config file at the repo root sets four things: the files that interref does not scan, the
-protocols that start a ref, the YAML files in which a value can be a ref, and the rule levels. The
+The config file at the repo root sets five things: the files that interref does not scan, the
+protocols that start a ref, the YAML files in which a value can be a ref, the rule levels, and the
+commands that render template files (see [Rendered files](#rendered-files)). The
 config file can have one of these names:
 `interref.toml`, `.interref.toml`, `interref.json` or `.interref.json`. Use only one of them; two or
 more config files is an error.
@@ -361,6 +430,10 @@ yaml-values = ["config/**/*.yaml"]   # in these YAML files, a value can be a ref
 
 [rules]
 target-ignored = "off"   # "off", "warn" or "error"
+
+[[render]]               # one table for each command
+files = ["docs/**/*.md"]
+command = ["python", "scripts/render.py"]
 ```
 
 The same config as JSON:
@@ -370,7 +443,8 @@ The same config as JSON:
   "exclude": ["vendor/**", "**/*.min.js"],
   "protocols": ["iref", "sync"],
   "yaml-values": ["config/**/*.yaml"],
-  "rules": { "target-ignored": "off" }
+  "rules": { "target-ignored": "off" },
+  "render": [{ "files": ["docs/**/*.md"], "command": ["python", "scripts/render.py"] }]
 }
 ```
 
@@ -414,6 +488,7 @@ for example after `git add`. Headings come from the editor text, so they include
 ## Limitations
 
 - Only heading fragments work. Line fragments (`#L42`) and anchors (`#^name`) are not supported yet.
+- The extension does not run a `render` command, so it does not check the stamps of rendered files.
 - The graph preview does not update by itself. Run the command again after you change refs.
 - The extension has no backlinks panel, and it does not update refs when you rename a file.
 

@@ -53,7 +53,8 @@ export class Repos implements vscode.Disposable {
   private open(root: string): Promise<Repo | undefined> {
     let repo = this.repos.get(root);
     if (repo === undefined) {
-      repo = Repo.open(root, readText).then(
+      // No render command of the config runs in the editor: opening a folder must not start a program.
+      repo = Repo.open(root, readText, null).then(
         (opened) => {
           this.loaded.add(opened);
           this.log.appendLine(`Indexed ${opened.files.size} files in ${root}`);

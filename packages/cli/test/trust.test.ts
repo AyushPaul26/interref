@@ -1,0 +1,50 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, describe, it } from "node:test";
+import { RenderError, type RenderRule } from "@interref/core";
+import { isTrusted, rememberTrust, trustFile, trustingRenderer } from "../src/trust.js";
+
+describe("trust in render commands", () => {
+  let home = "";
+  let env: NodeJS.ProcessEnv = {};
+  const rule: RenderRule = { files: ["docs/**"], command: ["python", "render.py"] };
+  const run = (): ReadonlyMap<string, string> => new Map([["docs/a.md", "text"]]);
+
+  before(() => {
+    home = mkdtempSync(join(tmpdir(), "refs-trust-"));
+    env = { XDG_CONFIG_HOME: home };
+  });
+  after(() => rmSync(home, { recursive: true, force: true }));
+
+  it("keeps the trusted commands by repo root", () => {
+    assert.equal(trustFile(env), join(home, "interref", "trusted.json"));
+    assert.equal(isTrusted("/repo/a", rule.command, env), false);
+    assert.equal(rememberTrust("/repo/a", rule.command, env), true);
+    assert.equal(rememberTrust("/repo/a", rule.command, env), true);
+    assert.equal(isTrusted("/repo/a", rule.command, env), true);
+    assert.equal(isTrusted("/repo/b", rule.command, env), false);
+    assert.equal(isTrusted("/repo/a", ["python", "other.py"], env), false);
+    assert.deepEqual(JSON.parse(readFileSync(trustFile(env), "utf8")), { "/repo/a": [["python", "render.py"]] });
+    writeFileSync(trustFile(env), "not json");
+    assert.equal(isTrusted("/repo/a", rule.command, env), false);
+  });
+
+  it("runs the command with --trust, after a yes, and from then on without a question", () => {
+    let asked = 0;
+    const renderer = (answer: boolean | undefined, trust = false) =>
+      trustingRenderer({ trust, env, run, ask: () => (asked++, answer) });
+    assert.throws(() => renderer(undefined)("/repo/c", rule, ["docs/a.md"]), (error: unknown) =>
+      error instanceof RenderError && /did not yet trust it in this repo:\n {2}python render\.py\n.*pass --trust/su.test(error.message));
+    assert.throws(() => renderer(false)("/repo/c", rule, ["docs/a.md"]), /did not run, because you did not trust it/u);
+    assert.equal(isTrusted("/repo/c", rule.command, env), false);
+    // --trust runs the command and does not record an answer.
+    assert.equal(renderer(undefined, true)("/repo/c", rule, ["docs/a.md"]).get("docs/a.md"), "text");
+    assert.equal(isTrusted("/repo/c", rule.command, env), false);
+    assert.equal(asked, 2);
+    assert.equal(renderer(true)("/repo/c", rule, ["docs/a.md"]).get("docs/a.md"), "text");
+    assert.equal(renderer(undefined)("/repo/c", rule, ["docs/a.md"]).get("docs/a.md"), "text");
+    assert.equal(asked, 3);
+  });
+});
