@@ -39,25 +39,44 @@ export class RenderError extends Error {}
  */
 export type Renderer = (root: string, rule: RenderRule, files: readonly string[]) => ReadonlyMap<string, string>;
 
+/**
+ * A command as text for a message or a question. The command comes from the config of a repo that
+ * someone else can write, so the text must show exactly what runs: an argument that has more than
+ * plain characters is in quotes, and a character that is not printable ASCII is an escape. Thus an
+ * argument cannot change the text on the terminal, and the limits of each argument show.
+ */
+export function shownCommand(command: readonly string[]): string {
+  return command
+    .map((part) =>
+      /^[\w@%+=:,./-]+$/u.test(part)
+        ? part
+        : JSON.stringify(part).replace(/[^\x20-\x7e]/gu, (char) => {
+            const code = (char.codePointAt(0) ?? 0).toString(16);
+            return code.length > 4 ? `\\u{${code}}` : `\\u${code.padStart(4, "0")}`;
+          }),
+    )
+    .join(" ");
+}
+
 export const renderWithCommand: Renderer = (root, rule, files) => {
   const [program = "", ...args] = rule.command;
-  const name = rule.command.join(" ");
+  const name = shownCommand(rule.command);
   const result = spawnSync(program, args, { cwd: root, input: JSON.stringify(files), encoding: "utf8", maxBuffer: 1024 * 1024 * 1024 });
-  if (result.error !== undefined) throw new RenderError(`render command "${name}" did not run: ${result.error.message}`);
+  if (result.error !== undefined) throw new RenderError(`render command ${name} did not run: ${result.error.message}`);
   if (result.status !== 0) {
     const reason = result.stderr.trim().split("\n").slice(-5).join("\n");
-    throw new RenderError(`render command "${name}" failed with ${result.signal ?? `exit code ${result.status}`}${reason === "" ? "" : `:\n${reason}`}`);
+    throw new RenderError(`render command ${name} failed with ${result.signal ?? `exit code ${result.status}`}${reason === "" ? "" : `:\n${reason}`}`);
   }
   let output: unknown;
   try {
     output = JSON.parse(result.stdout);
   } catch {
-    throw new RenderError(`render command "${name}" did not print JSON`);
+    throw new RenderError(`render command ${name} did not print JSON`);
   }
   const texts = new Map<string, string>();
   for (const file of files) {
     const text: unknown = typeof output === "object" && output !== null ? Reflect.get(output, file) : undefined;
-    if (typeof text !== "string") throw new RenderError(`render command "${name}" gave no text for ${file}`);
+    if (typeof text !== "string") throw new RenderError(`render command ${name} gave no text for ${file}`);
     texts.set(file, text);
   }
   return texts;
@@ -108,7 +127,7 @@ export class Repo {
   private readonly yamlValues: readonly RegExp[];
   private readonly renderRules: readonly { rule: RenderRule; patterns: readonly RegExp[] }[];
   /** By render rule: the text that its command gave for each of its files. */
-  private readonly renderedTexts = new Map<RenderRule, ReadonlyMap<string, string>>();
+  private readonly renderedTexts = new Map<RenderRule, Map<string, string>>();
 
   /**
    * @param root absolute path of the repo top level
@@ -298,17 +317,24 @@ export class Repo {
   /**
    * The text that headings and stamps come from. For a rendered file, it is the text that the
    * command of its rule gives. The command runs once, for all the files of the rule, the first time
-   * that one of them is necessary. Throws `RenderError` when the command fails: the text in the
+   * that one of them is necessary. A file that git ignores is not in that run: the command runs
+   * for it alone when it is necessary. Throws `RenderError` when the command fails: the text in the
    * repo is not a substitute, because its stamps are different.
    */
   private stampText(path: string): string | undefined {
     const rule = this.renderRule(path);
-    if (rule === undefined || this.renderer === null || !this.fileSet.has(path)) return this.text(path);
+    if (rule === undefined || this.renderer === null) return this.text(path);
     let texts = this.renderedTexts.get(rule);
     if (texts === undefined) {
       const files = [...this.fileSet].filter((file) => this.renderRule(file) === rule);
-      texts = this.renderer(this.root, rule, files.sort());
+      texts = new Map(this.renderer(this.root, rule, files.sort()));
       this.renderedTexts.set(rule, texts);
+    }
+    if (!texts.has(path) && !this.fileSet.has(path)) {
+      // A file that is binary or cannot be read has no text to render, as it has no stamp.
+      if (this.text(path) === undefined) return undefined;
+      const text = this.renderer(this.root, rule, [path]).get(path);
+      if (text !== undefined) texts.set(path, text);
     }
     return texts.get(path);
   }

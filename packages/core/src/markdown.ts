@@ -17,7 +17,10 @@ export interface Heading {
   readonly slug: string;
   /** 1-based line of the heading (the first text line, for a setext heading). Only `\n` ends a line. */
   readonly line: number;
-  /** Whether the heading is in a block quote or a list item. Such a heading does not end a section. */
+  /**
+   * Whether the heading is in a block quote or a list item. Such a heading does not end a section,
+   * and a ref cannot name it. It still takes its slug, as on GitHub, so the slugs after it agree.
+   */
   readonly nested: boolean;
 }
 

@@ -161,7 +161,8 @@ ref (`stale-stamp`), so that someone reads the change and updates the file that 
 
 - With a heading fragment, the stamp covers the section: the heading and its subsections, up to the
   next heading of the same or a higher level. A heading in a block quote or in a list item does not
-  end a section. Without a fragment, the stamp covers the whole file. A directory, or a file that is
+  end a section, and a ref cannot name it (`missing-anchor`): name the heading of the section around
+  it. Without a fragment, the stamp covers the whole file. A directory, or a file that is
   binary or cannot be read, has no stamp (`invalid-stamp`).
 - For a file that the config [renders](#rendered-files), the stamp covers the rendered text.
 - A byte order mark, line ends, trailing spaces and blank lines do not count. Neither do stamps,
@@ -265,6 +266,8 @@ command = ["python", "scripts/render.py"]
   a heading that a template makes, and a stamp goes stale when a value in its section changes.
 - If the command fails, or gives no text for a file, interref stops with exit code 2. It does not
   use the text in the repo, because the stamps of that text are different.
+- For a file of the rule that git ignores, interref runs the command again, for that file alone,
+  when a ref to it needs its headings or its stamp.
 - The rendered text must be the same on each computer for the same repo: do not put a date, an
   absolute path or other local data in it.
 
@@ -274,8 +277,9 @@ A render command is a program that the repo's config names, so interref runs it 
 it in that repo:
 
 - In a terminal, interref shows the command and asks before it runs it. It keeps the answer "yes"
-  in `~/.config/interref/trusted.json` (or in `$XDG_CONFIG_HOME/interref/`), by repo root and
-  command. It asks again when the command in the config changes.
+  in `~/.config/interref/trusted.json` (or in `$XDG_CONFIG_HOME/interref/`, if that is an absolute
+  path), by repo root and command. It asks again when the command in the config changes. It shows
+  an argument that has spaces or special characters in quotes, with escapes.
 - Without a terminal, for example in CI or in a git hook, interref cannot ask. If you did not
   trust the command before, it stops with exit code 2.
 - `--trust` runs the command without the question, and records nothing. Use it in CI, where the
@@ -402,7 +406,7 @@ source of the guide is [skills/iref/SKILL.md](skills/iref/SKILL.md).
 | Rule                   | Default | Fires when                                                        |
 | ---------------------- | ------- | ----------------------------------------------------------------- |
 | `missing-file`         | error   | The target does not exist, or a trailing `/` names a file.        |
-| `missing-anchor`       | error   | The heading is not in the target, or the target is not Markdown.  |
+| `missing-anchor`       | error   | The heading is not in the target, the heading is in a block quote or a list item, or the target is not Markdown. |
 | `unsupported-fragment` | error   | The fragment is `#L…` or `#^…`.                                   |
 | `escapes-root`         | error   | `..` climbs above the repo root.                                  |
 | `bare-path`            | error   | The path starts with none of `/`, `./`, `../`.                    |

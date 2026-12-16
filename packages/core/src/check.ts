@@ -2,7 +2,7 @@
 
 import { posix } from "node:path";
 import { findRefs } from "./comments.js";
-import { isMarkdownPath } from "./markdown.js";
+import { isMarkdownPath, type Heading } from "./markdown.js";
 import type { EntryKind, Repo } from "./repo.js";
 import {
   formatRef,
@@ -93,6 +93,16 @@ export function similarSlugs(slug: string, slugs: readonly string[]): string[] {
   return [...new Set([...spelled, ...prefixed])].slice(0, MAX_SUGGESTIONS);
 }
 
+/** The slugs of the headings that a ref can name: those that are not in a block quote or a list item. */
+export function topLevelSlugs(headings: readonly Heading[]): string[] {
+  return headings.filter((heading) => !heading.nested).map((heading) => heading.slug);
+}
+
+/** Why a ref cannot name a heading that is in a block quote or a list item. */
+export function nestedHeadingMessage(slug: string, path: string): string {
+  return `the heading #${slug} of ${path} is in a block quote or a list item, and such a heading has no section; name the heading of the section around it`;
+}
+
 export interface CheckOptions {
   /** Also apply the rules that are off by default (see `RULES_OFF_BY_DEFAULT`), when the config sets no level for them. */
   readonly strict?: boolean;
@@ -178,9 +188,20 @@ export function checkRef(repo: Repo, source: string, written: RefMatch, lines: L
       return problem("missing-anchor", "only Markdown files have heading fragments", withoutFragment, target);
     }
     const headings = repo.headings(path);
-    const heading = headings.find((candidate) => candidate.slug === slug);
+    const index = headings.findIndex((candidate) => candidate.slug === slug);
+    const heading = headings[index];
+    if (heading?.nested === true) {
+      // The section around it: the last heading before it that is not in a block quote or a list item.
+      const around = headings.slice(0, index).findLast((candidate) => !candidate.nested);
+      return problem(
+        "missing-anchor",
+        nestedHeadingMessage(slug, path),
+        around === undefined ? withoutFragment : [rewrite(path, "file", around.slug)],
+        target,
+      );
+    }
     if (heading === undefined) {
-      const near = similarSlugs(slug, headings.map((candidate) => candidate.slug));
+      const near = similarSlugs(slug, topLevelSlugs(headings));
       const hint = near[0] === undefined ? "" : `; did you mean #${near[0]}?`;
       return problem(
         "missing-anchor",

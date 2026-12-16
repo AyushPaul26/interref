@@ -504,9 +504,82 @@ describe("rendered files and the stamps of interref 0.5", () => {
     const { code, stderr, stdout } = run("check", "src/a.py");
     assert.equal(code, 2);
     assert.equal(stdout, "");
-    assert.match(stderr, /^interref: render command ".*render\.cjs" failed with exit code 3:\nno such value$/mu);
+    assert.match(stderr, /^interref: render command .*render\.cjs failed with exit code 3:\nno such value$/mu);
     // A check that needs no rendered file does not run the command.
     write("src/c.py", "# iref:/docs/plain.md#part\n");
     assert.equal(run("check", "src/c.py").code, 0);
+  });
+});
+
+describe("stamp with the rule whole-file-stamp set to error, and --to with a # in a file name", () => {
+  let repo = "";
+  const run = (...args: string[]): { code: number | null; stdout: string; stderr: string } => {
+    const result = spawnSync(process.execPath, [CLI, ...args], { cwd: repo, encoding: "utf8" });
+    return { code: result.status, stdout: result.stdout, stderr: result.stderr };
+  };
+  const read = (path: string): string => readFileSync(join(repo, path), "utf8");
+  const write = (path: string, content: string): void => {
+    mkdirSync(dirname(join(repo, path)), { recursive: true });
+    writeFileSync(join(repo, path), content);
+  };
+  const sha = (text: string): string => createHash("sha256").update(text).digest("hex").slice(0, 8);
+  const plain = "# Plain\n\n## Part\n\nText.\n\n> ## Note\n> Quoted.\n\n## Other\n\nMore.\n";
+  // The stamp of interref 0.5: the whole file.
+  const old = sha(plain.replaceAll("\n\n", "\n").trimEnd());
+  const part = sha("## Part\nText.\n> ## Note\n> Quoted.");
+
+  before(() => {
+    repo = realpathSync(mkdtempSync(join(tmpdir(), "refs-strict-")));
+    write("interref.toml", '[rules]\nwhole-file-stamp = "error"\n');
+    write("docs/plain.md", plain);
+    write("docs/C#.md", "# C sharp\n\n## Types\n\nText.\n");
+    write("src/a.py", `# sync:/docs/plain.md#part@${old}\n`);
+    write("src/b.py", "# sync:/docs/C%23.md@00000000\n# sync:/docs/C%23.md#types@00000000\n");
+    execFileSync("git", ["init", "-q"], { cwd: repo });
+    execFileSync("git", ["add", "-A"], { cwd: repo });
+  });
+  after(() => rmSync(repo, { recursive: true, force: true }));
+
+  it("stamp --migrate writes the new stamp that the whole-file-stamp error asks for", () => {
+    const check = run("check", "src/a.py");
+    assert.equal(check.code, 1);
+    assert.match(check.stdout, /run stamp --migrate \[whole-file-stamp\]/u);
+    const { code, stdout } = run("stamp", "src/a.py", "--migrate");
+    assert.equal(code, 0);
+    assert.match(stdout, /^1 ref stamped \(1 ref in 1 file\)$/mu);
+    assert.equal(read("src/a.py"), `# sync:/docs/plain.md#part@${part}\n`);
+    assert.equal(run("check", "src/a.py").code, 0);
+  });
+
+  it("stamp without --migrate writes it too", () => {
+    write("src/a.py", `# sync:/docs/plain.md#part@${old}\n`);
+    assert.match(run("stamp", "src/a.py").stdout, /^1 ref stamped /mu);
+    assert.equal(read("src/a.py"), `# sync:/docs/plain.md#part@${part}\n`);
+  });
+
+  it("stamp --to takes a file with a # in its name, and a heading of it", () => {
+    const types = sha("## Types\nText.");
+    const heading = run("stamp", "src/b.py", "--to", "docs/C#.md#types");
+    assert.equal(heading.code, 0);
+    assert.equal(read("src/b.py"), `# sync:/docs/C%23.md@00000000\n# sync:/docs/C%23.md#types@${types}\n`);
+    const file = run("stamp", "src/b.py", "--to", "docs/C#.md");
+    assert.equal(file.code, 0);
+    assert.equal(read("src/b.py"), `# sync:/docs/C%23.md@${sha("# C sharp\n## Types\nText.")}\n# sync:/docs/C%23.md#types@${types}\n`);
+    const missing = run("stamp", "src/b.py", "--to", "docs/D#.md");
+    assert.equal(missing.code, 2);
+    assert.match(missing.stderr, /^interref: docs\/D#\.md is not a file or directory known to git$/mu);
+  });
+
+  it("check and stamp --to refuse a heading in a block quote", () => {
+    write("src/c.py", "# sync:/docs/plain.md#note@00000000\n");
+    const check = run("check", "src/c.py");
+    assert.equal(check.code, 1);
+    assert.match(check.stdout, /the heading #note of docs\/plain\.md is in a block quote or a list item, .* \[missing-anchor\] {2}\(fix: sync:\/docs\/plain\.md#part@00000000\)$/mu);
+    const stamp = run("stamp", "src/c.py");
+    assert.equal(stamp.code, 1);
+    assert.equal(read("src/c.py"), "# sync:/docs/plain.md#note@00000000\n");
+    const to = run("stamp", "src", "--to", "docs/plain.md#note");
+    assert.equal(to.code, 2);
+    assert.match(to.stderr, /^interref: --to docs\/plain\.md#note: the heading #note of docs\/plain\.md is in a block quote or a list item/mu);
   });
 });

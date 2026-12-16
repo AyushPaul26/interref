@@ -62,7 +62,9 @@ someone checked the ref against that text. When the text changes, `iref check`
 fails on the ref (`stale-stamp`).
 
 - With a heading, the stamp covers the section: the heading and its
-  subsections. Without a heading, it covers the whole file. A directory, or a
+  subsections. A ref cannot name a heading that is in a block quote or a list
+  item (`missing-anchor`): name the heading of the section around it. Without
+  a heading, it covers the whole file. A directory, or a
   file that is binary or cannot be read, has no stamp (`invalid-stamp`).
 - If the config file has a `render` rule for the target, the target is a
   template, and the stamp covers its rendered text. `iref check` then tells
@@ -295,7 +297,7 @@ heading fragment, so you can filter by `#heading-slug`.
 | Rule | Error when |
 |---|---|
 | `missing-file` | The target does not exist, or a trailing `/` names a file. |
-| `missing-anchor` | The heading is not in the target, or the target is not Markdown. |
+| `missing-anchor` | The heading is not in the target, the heading is in a block quote or a list item, or the target is not Markdown. |
 | `unsupported-fragment` | The fragment is `#L…` or `#^…`. |
 | `bare-path` | The path does not start with `/`, `./` or `../`. |
 | `escapes-root` | `..` goes above the repo root. |

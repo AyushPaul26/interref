@@ -274,3 +274,45 @@ describe("scanRepo and RefGraph", () => {
     assert.deepEqual(graph.pathsBetween("a.md", "c.md", 1), [["a.md", "c.md"]]);
   });
 });
+
+describe("a heading in a block quote or a list item", () => {
+  let fixture: ReturnType<typeof makeRepo>;
+  let repo: Repo;
+
+  before(async () => {
+    fixture = makeRepo({
+      "docs/spec.md": "# Spec\n\n## B\n\nText.\n\n> # Quoted\n> q\n\n- ## Quoted\n\n## C\n\nMore.\n\n## Quoted\n",
+      "docs/top.md": "> # Only\n",
+      "src/a.ts": "x\n",
+    });
+    repo = await Repo.open(fixture.root);
+  });
+  after(() => fixture.dispose());
+
+  const only = (text: string) => {
+    const [record] = checkText(repo, "src/a.ts", `// ${text}`);
+    assert.ok(record);
+    return record;
+  };
+
+  it("is not a target of a ref, and the fix names the section around it", () => {
+    for (const slug of ["quoted", "quoted-1"]) {
+      const nested = only(`sync:/docs/spec.md#${slug}@00000000`);
+      assert.equal(nested.status, "error");
+      assert.equal(nested.rule, "missing-anchor");
+      assert.match(nested.message ?? "", new RegExp(`^the heading #${slug} of docs/spec\\.md is in a block quote or a list item`, "u"));
+      assert.deepEqual(nested.suggestions, ["sync:/docs/spec.md#b@00000000"]);
+      assert.equal(repo.stamp("docs/spec.md", slug), undefined);
+      assert.equal(repo.section("docs/spec.md", slug), undefined);
+    }
+    // No section is around it: the fix is the file.
+    assert.deepEqual(only("iref:/docs/top.md#only").suggestions, ["iref:/docs/top.md"]);
+  });
+
+  it("takes its slug as on GitHub, and is not a suggestion for another slug", () => {
+    assert.equal(only("iref:/docs/spec.md#quoted-2").status, "ok");
+    assert.deepEqual(only("iref:/docs/spec.md#quote").suggestions, ["iref:/docs/spec.md#quoted-2"]);
+    // The section of B has the quote and the list, and ends at C.
+    assert.deepEqual(repo.section("docs/spec.md", "b"), { first: 2, last: 11 });
+  });
+});

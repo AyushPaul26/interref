@@ -136,22 +136,27 @@ function withoutRefs(text: string, refs: readonly RefMatch[], offset: number): s
 /**
  * The lines of the section under the heading `slug`, from `first` up to `last` (not included, and
  * 0-based): the heading and its subsections, up to the next heading of the same or a higher level.
- * A heading in a block quote or a list item does not end a section: it is part of the text around
- * it. Without a slug, the whole file. Undefined when no heading has the slug.
+ * A heading in a block quote or a list item does not end a section and has no section of its own:
+ * it is part of the text around it. Without a slug, the whole file. Undefined when no heading has
+ * the slug, or when the heading is in a block quote or a list item.
+ *
+ * A section has its heading line at least. Two headings can be on one line, because only `\n` ends
+ * a line here and Markdown also ends one at a lone `\r`. The section then includes the next heading.
  */
 export function sectionLines(headings: readonly Heading[], slug?: string): { first: number; last: number } | undefined {
   if (slug === undefined) return { first: 0, last: Number.POSITIVE_INFINITY };
   const index = headings.findIndex((heading) => heading.slug === slug);
   const heading = headings[index];
-  if (heading === undefined) return undefined;
+  if (heading === undefined || heading.nested) return undefined;
   const next = headings.slice(index + 1).find((candidate) => candidate.level <= heading.level && !candidate.nested);
-  return { first: heading.line - 1, last: next === undefined ? Number.POSITIVE_INFINITY : next.line - 1 };
+  return { first: heading.line - 1, last: next === undefined ? Number.POSITIVE_INFINITY : Math.max(next.line - 1, heading.line) };
 }
 
 /**
  * The stamp of a file from its `stampLines`, or of its section under the heading `slug` (see
  * `sectionLines`). Blank lines do not count, so with `stampLines`, adding a ref to the text does not
- * change its stamp. Undefined when no heading has the slug.
+ * change its stamp. Undefined when the section is (no heading has the slug, or the heading is in
+ * a block quote or a list item).
  */
 export function stampOf(lines: readonly string[], headings: readonly Heading[] = [], slug?: string): string | undefined {
   const section = sectionLines(headings, slug);

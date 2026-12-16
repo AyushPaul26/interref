@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { RenderError, type RenderRule } from "@interref/core";
+import { RenderError, shownCommand, type RenderRule } from "@interref/core";
 import { isTrusted, rememberTrust, trustFile, trustingRenderer } from "../src/trust.js";
 
 describe("trust in render commands", () => {
@@ -46,5 +46,25 @@ describe("trust in render commands", () => {
     assert.equal(renderer(true)("/repo/c", rule, ["docs/a.md"]).get("docs/a.md"), "text");
     assert.equal(renderer(undefined)("/repo/c", rule, ["docs/a.md"]).get("docs/a.md"), "text");
     assert.equal(asked, 3);
+  });
+
+  it("does not use an XDG_CONFIG_HOME that is empty or relative, so that a repo cannot supply the file", () => {
+    const inHome = join(homedir(), ".config", "interref", "trusted.json");
+    assert.equal(trustFile({ XDG_CONFIG_HOME: "" }), inHome);
+    assert.equal(trustFile({ XDG_CONFIG_HOME: "." }), inHome);
+    assert.equal(trustFile({ XDG_CONFIG_HOME: "config" }), inHome);
+    assert.equal(trustFile({}), inHome);
+  });
+
+  it("shows a command with the limits of its arguments, and without characters that change the terminal", () => {
+    assert.equal(shownCommand(["python", "scripts/render.py", "--out=a,b"]), "python scripts/render.py --out=a,b");
+    assert.equal(shownCommand(["sh", "-c", "a b"]), 'sh -c "a b"');
+    assert.equal(shownCommand(["sh", "-c", "a", "b"]), "sh -c a b");
+    assert.equal(shownCommand(["echo", ""]), 'echo ""');
+    assert.equal(shownCommand(["rm", "x\u001b[1A\u001b[2K", "caf\u00e9\u202e\u{1f600}"]), 'rm "x\\u001b[1A\\u001b[2K" "caf\\u00e9\\u202e\\u{1f600}"');
+    const hidden: RenderRule = { files: ["docs/**"], command: ["rm", "-rf", "x\u001b[1A\u001b[2K"] };
+    const untrusted = trustingRenderer({ trust: false, env, run, ask: () => undefined });
+    assert.throws(() => untrusted("/repo/d", hidden, []), (error: unknown) =>
+      error instanceof RenderError && error.message.includes('\n  rm -rf "x\\u001b[1A\\u001b[2K"\n') && !error.message.includes("\u001b"));
   });
 });

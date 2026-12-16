@@ -7,13 +7,18 @@
 
 import { mkdirSync, readFileSync, readSync, writeFileSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { isatty } from "node:tty";
-import { RenderError, renderWithCommand, type Renderer, type RenderRule } from "@interref/core";
+import { RenderError, renderWithCommand, shownCommand, type Renderer, type RenderRule } from "@interref/core";
 
-/** The file with the trusted commands: an object from a repo root to the commands, each an array of strings. */
+/**
+ * The file with the trusted commands: an object from a repo root to the commands, each an array of
+ * strings. An `XDG_CONFIG_HOME` that is empty or relative does not count, as the XDG specification
+ * says: the file would then be in the working directory, where a repo could supply it and trust itself.
+ */
 export function trustFile(env: NodeJS.ProcessEnv = process.env): string {
-  return join(env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "interref", "trusted.json");
+  const xdg = env.XDG_CONFIG_HOME;
+  return join(xdg !== undefined && isAbsolute(xdg) ? xdg : join(homedir(), ".config"), "interref", "trusted.json");
 }
 
 const sameCommand = (a: unknown, b: readonly string[]): boolean =>
@@ -83,7 +88,7 @@ export function askInTerminal(root: string, rule: RenderRule): boolean | undefin
     2,
     [
       "interref: the config file of this repo names a command that renders files:",
-      `  ${rule.command.join(" ")}`,
+      `  ${shownCommand(rule.command)}`,
       `The command runs on your computer, in ${root}. Run it only if you trust this repo.`,
       "Trust this command in this repo, and run it? [y/N] ",
     ].join("\n"),
@@ -105,7 +110,7 @@ export function trustingRenderer(options: {
   const { trust, name = "interref", env = process.env, ask = askInTerminal, run = renderWithCommand } = options;
   return (root, rule, files) => {
     if (!trust && !isTrusted(root, rule.command, env)) {
-      const command = rule.command.join(" ");
+      const command = shownCommand(rule.command);
       const answer = ask(root, rule);
       if (answer === undefined) {
         throw new RenderError(
@@ -113,7 +118,7 @@ export function trustingRenderer(options: {
             `Run ${name} check in a terminal to confirm it one time, or pass --trust to run it without the question.`,
         );
       }
-      if (!answer) throw new RenderError(`the render command "${command}" did not run, because you did not trust it`);
+      if (!answer) throw new RenderError(`the render command ${command} did not run, because you did not trust it`);
       rememberTrust(root, rule.command, env);
     }
     return run(root, rule, files);

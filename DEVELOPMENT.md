@@ -77,7 +77,11 @@ matter. esbuild bundles micromark into the CLI and the extension, so its license
 A stamp hashes lines of the text, not parser output: the headings give only the first and the last
 line of a section (`sectionLines` in `stamp.ts`). So a new parser version changes a stamp only if
 it moves a heading. Line numbers count `\n` only, as `stampLines` does, not the lone `\r` that
-micromark also takes as a line end.
+micromark also takes as a line end. Two headings can thus have the same line: a section always has
+its heading line, so it then includes the next heading.
+
+A heading in a block quote or a list item is `nested`. It takes its slug, so that the slugs after it
+agree with GitHub, but it has no section and a ref cannot name it (`missing-anchor`).
 
 For a file that a `render` rule of the config names, `Repo` gets the text from the command of the
 rule (`renderWithCommand` in `repo.ts`), and the headings and stamps come from that text. The
@@ -90,7 +94,8 @@ is off by default (`RULES_OFF_BY_DEFAULT`) and which `check --strict` turns on.
 
 The CLI gives `Repo` a renderer that runs a command only when the user trusts it
 (`packages/cli/src/trust.ts`). It asks in the terminal with synchronous reads, because `Repo`
-renders in the middle of a synchronous scan.
+renders in the middle of a synchronous scan. Each message that shows a render command uses
+`shownCommand`, because the command is text from a repo that someone else can write.
 
 ## CLI
 

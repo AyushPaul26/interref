@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { symlinkSync } from "node:fs";
+import { symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { extractHeadings } from "../src/markdown.js";
@@ -62,7 +62,15 @@ describe("stamps", () => {
   it("does not end a section at a heading in a block quote or a list item, or at a # line in code", () => {
     const text = "## Tokens\n\n> ## Note\n> Quoted.\n\n- # Item\n\n```sh\n# comment\n```\n\nLast line.\n\n## Sessions\n";
     assert.equal(stamp(text, "tokens"), sha("## Tokens\n> ## Note\n> Quoted.\n- # Item\n```sh\n# comment\n```\nLast line."));
-    assert.equal(stamp(text, "note"), sha("> ## Note\n> Quoted.\n- # Item\n```sh\n# comment\n```\nLast line."));
+    // Such a heading has no section of its own, so it has no stamp.
+    assert.equal(stamp(text, "note"), undefined);
+    assert.equal(stamp(text, "item"), undefined);
+  });
+
+  it("gives a section its heading line at least, when only a lone carriage return ends the lines", () => {
+    const text = "# A\rone\r# B\rtwo";
+    assert.equal(stamp(text, "a"), sha("# A\none\n# B\ntwo"));
+    assert.notEqual(stamp(text.replace("one", "changed"), "a"), stamp(text, "a"));
   });
 
   it("does not count a line of a doc comment that holds only a ref and the comment's leader", () => {
@@ -230,5 +238,22 @@ describe("stamps of rendered files", () => {
     });
     assert.throws(() => failing.stamp("docs/limits.md"), RenderError);
     assert.equal(failing.stamp("docs/plain.md"), sha("# Plain\n## Part\nText."));
+  });
+
+  it("renders a file of a rule that git ignores, alone and when it is necessary", () => {
+    writeFileSync(join(fixture.root, "docs", "ignored.md"), page);
+    const runs: (readonly string[])[] = [];
+    // docs/ignored.md is not in the file lists, as a file that git ignores.
+    const repo = new Repo(fixture.root, ["docs/limits.md", "docs/plain.md", "src/a.ts"], [], undefined, {
+      ...DEFAULT_CONFIG,
+      render: [{ files: ["docs/limits.md", "docs/ignored.md"], command: ["render"] }],
+    }, (root, rule, files) => {
+      runs.push(files);
+      return render(15)(root, rule, files);
+    });
+    assert.equal(repo.stamp("docs/ignored.md", "table"), repo.stamp("docs/limits.md", "table"));
+    assert.ok(repo.headings("docs/ignored.md").some((heading) => heading.slug === "table"));
+    assert.equal(checkText(repo, "src/a.ts", "// iref:/docs/ignored.md#table")[0]?.rule, "target-ignored");
+    assert.deepEqual(runs, [["docs/limits.md"], ["docs/ignored.md"]]);
   });
 });

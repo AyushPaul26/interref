@@ -8,6 +8,7 @@ import {
   ConfigError,
   GitError,
   graphView,
+  nestedHeadingMessage,
   parseFragment,
   readTextFromDisk,
   RefGraph,
@@ -18,6 +19,7 @@ import {
   toDot,
   toDrawio,
   toMermaid,
+  topLevelSlugs,
   type RefRecord,
   type ResolvedTarget,
 } from "@interref/core";
@@ -352,17 +354,26 @@ function commandCheck(repo: Repo, values: Values, positionals: readonly string[]
   return errors > 0 ? 1 : 0;
 }
 
-/** The target of `stamp --to`: a file, and the slug of one of its headings after `#`. */
+/**
+ * The target of `stamp --to`: a file, and the slug of one of its headings after `#`. A `#` can also
+ * be part of a file name: the heading starts at the first `#` that has a file of the repo before it.
+ */
 function stampTarget(repo: Repo, argument: string): { path: string; slug?: string } {
-  const hash = argument.indexOf("#");
-  const path = repoPath(repo, hash < 0 ? argument : argument.slice(0, hash));
-  if (hash < 0) return { path };
+  let hash = -1;
+  let path: string | undefined;
+  do {
+    hash = argument.indexOf("#", hash + 1);
+    path = hash < 0 ? undefined : repo.relative(resolve(argument.slice(0, hash)));
+  } while (hash >= 0 && (path === undefined || repo.kind(path) !== "file"));
+  if (path === undefined) return { path: repoPath(repo, argument) };
   const fragment = parseFragment(argument.slice(hash + 1));
   if (!fragment.ok) throw new UsageError(`--to ${argument}: ${fragment.problem.message}`);
   const { slug } = fragment.value;
-  const slugs = repo.headings(path).map((heading) => heading.slug);
-  if (!slugs.includes(slug)) {
-    const near = similarSlugs(slug, slugs)[0];
+  const headings = repo.headings(path);
+  const heading = headings.find((candidate) => candidate.slug === slug);
+  if (heading?.nested === true) throw new UsageError(`--to ${argument}: ${nestedHeadingMessage(slug, path)}`);
+  if (heading === undefined) {
+    const near = similarSlugs(slug, topLevelSlugs(headings))[0];
     throw new UsageError(`--to ${argument}: no heading #${slug} in ${path}${near === undefined ? "" : `; did you mean #${near}?`}`);
   }
   return { path, slug };
@@ -400,7 +411,8 @@ function commandStamp(repo: Repo, values: Values, positionals: readonly string[]
   for (const record of scan.records) {
     if (!wanted(record)) continue;
     const target = record.target;
-    const usable = record.status !== "error" || record.rule === "stale-stamp";
+    // A stale stamp and a stamp of interref 0.5 are the errors that a new stamp corrects.
+    const usable = record.status !== "error" || record.rule === "stale-stamp" || record.rule === "whole-file-stamp";
     const stamp = usable && target?.kind === "file" ? repo.stamp(target.path, target.fragment?.slug) : undefined;
     if (stamp === undefined) {
       // A ref to a directory has no stamp; only a ref that already has one is an error.
