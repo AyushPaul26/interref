@@ -66,4 +66,27 @@ describe("extractHeadings", () => {
   it("numbers repeated slugs like GitHub", () => {
     assert.deepEqual(slugs("# A\n# A\n# A-1\n# A"), ["a", "a-1", "a-1-1", "a-2"]);
   });
+
+  it("does not read a # line in an HTML block, or a --- line after a list or a table, as a heading", () => {
+    assert.deepEqual(slugs("## A\n\n<pre>\n# not a heading\n</pre>\n\n## B\n"), ["a", "b"]);
+    assert.deepEqual(slugs("## A\n\n- item\n  more\n---\ntext\n"), ["a"]);
+    assert.deepEqual(slugs("## A\n\n| x |\n|---|\n| y |\n---\n"), ["a"]);
+    assert.deepEqual(slugs("## A\n\n    # indented code\n\n1. step\n\n   ```sh\n   # comment\n   ```\n"), ["a"]);
+  });
+
+  it("marks a heading in a block quote or a list item as nested", () => {
+    const headings = extractHeadings("# A\n\n> ## Quoted\n\n- ## Item\n\n## B\n");
+    assert.deepEqual(headings.map(({ slug, level, nested }) => [slug, level, nested]), [
+      ["a", 1, false],
+      ["quoted", 2, true],
+      ["item", 2, true],
+      ["b", 2, false],
+    ]);
+  });
+
+  it("gives each heading its line, where only a line feed ends a line", () => {
+    const lines = (markdown: string): number[] => extractHeadings(markdown).map((heading) => heading.line);
+    assert.deepEqual(lines("---\ntitle: x\n---\n# A\n\nTitle\nmore\n=====\n\r\n## B\r\n"), [4, 6, 10]);
+    assert.deepEqual(lines("\uFEFF# A\rtext\r\n## B\n"), [1, 2]);
+  });
 });

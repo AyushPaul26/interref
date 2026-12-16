@@ -1,6 +1,14 @@
 /** Text, JSON and SARIF renderings of ref records. */
 
-import { displayPath, LineIndex, RULE_SEVERITY, type RefRecord, type Repo, type RuleId } from "@interref/core";
+import {
+  displayPath,
+  LineIndex,
+  RULE_SEVERITY,
+  type RefRecord,
+  type Repo,
+  type ResolvedTarget,
+  type RuleId,
+} from "@interref/core";
 
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 
@@ -12,6 +20,11 @@ export function location(record: RefRecord): string {
 export function problemLine(record: RefRecord): string {
   const hint = record.suggestions.length > 0 ? `  (fix: ${record.suggestions.join(" or ")})` : "";
   return `${location(record)}  ${record.status}  ${record.raw}  ${record.message ?? ""} [${record.rule ?? ""}]${hint}`;
+}
+
+/** What a stamp covers: a file, or the section of a heading such as `docs/spec.md#tokens`. */
+export function sectionOf(target: ResolvedTarget): string {
+  return target.fragment === undefined ? target.path : `${target.path}#${target.fragment.slug}`;
 }
 
 export function describeTarget(record: RefRecord): string {
@@ -106,6 +119,7 @@ const RULE_TEXT: Readonly<Record<RuleId, string>> = {
   "invalid-encoding": "Bad percent-encoding",
   "stale-stamp": "Target text changed since the ref was stamped",
   "invalid-stamp": "A directory, or a file that is binary or cannot be read, has no stamp",
+  "whole-file-stamp": "A stamp of interref 0.5 covers the whole file, not the section of the heading",
   "target-ignored": "Target is untracked or ignored by git",
 };
 

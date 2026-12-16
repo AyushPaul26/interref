@@ -102,7 +102,7 @@ async function copyRef(repos: Repos, argument: unknown): Promise<void> {
   if (!directory && editor !== undefined && editor.document.uri.toString() === uri.toString() && isMarkdownPath(path)) {
     const line = editor.selection.active.line + 1;
     slug = extractHeadings(editor.document.getText())
-      .filter((heading) => heading.line <= line)
+      .filter((heading) => heading.line <= line && !heading.nested)
       .at(-1)?.slug;
   }
 

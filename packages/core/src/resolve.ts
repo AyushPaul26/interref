@@ -14,6 +14,7 @@ export type RuleId =
   | "invalid-encoding"
   | "stale-stamp"
   | "invalid-stamp"
+  | "whole-file-stamp"
   | "target-ignored";
 
 export type Severity = "error" | "warn";
@@ -29,8 +30,15 @@ export const RULE_SEVERITY: Readonly<Record<RuleId, Severity>> = {
   "invalid-encoding": "error",
   "stale-stamp": "error",
   "invalid-stamp": "error",
+  "whole-file-stamp": "error",
   "target-ignored": "warn",
 };
+
+/**
+ * The rules that are off unless the config sets a level for them, or the check is strict.
+ * `whole-file-stamp` is one for now: a stamp of interref 0.5 on a ref with a heading is still accepted.
+ */
+export const RULES_OFF_BY_DEFAULT: ReadonlySet<RuleId> = new Set<RuleId>(["whole-file-stamp"]);
 
 /** How the ref names its target. Fixes keep the same form. */
 export type PathStyle = "absolute" | "relative" | "self";

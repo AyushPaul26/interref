@@ -8,7 +8,12 @@
  *     [rules]
  *     target-ignored = "warn"
  *
- * A `.json` file holds the same keys: `{ "exclude": [...], "protocols": [...], "yaml-values": [...], "rules": {...} }`.
+ *     [[render]]
+ *     files = ["docs/**\/*.md"]
+ *     command = ["python", "scripts/render.py"]
+ *
+ * A `.json` file holds the same keys: `{ "exclude": [...], "protocols": [...], "yaml-values": [...],
+ * "rules": {...}, "render": [{ "files": [...], "command": [...] }] }`.
  */
 
 import { join } from "node:path";
@@ -19,6 +24,17 @@ import { DEFAULT_PROTOCOLS, PROTOCOL_NAME } from "./syntax.js";
 export const CONFIG_FILES: readonly string[] = ["interref.toml", ".interref.toml", "interref.json", ".interref.json"];
 
 export type RuleSetting = Severity | "off";
+
+/**
+ * Files that are templates: their headings and stamps come from the text that `command` gives for
+ * them, not from the text in the repo (see `Repo.rendered`).
+ */
+export interface RenderRule {
+  /** Globs of the repo paths that the command renders. */
+  readonly files: readonly string[];
+  /** The program and its arguments. It runs in the repo root, without a shell. */
+  readonly command: readonly string[];
+}
 
 export interface Config {
   /** Globs of repo paths whose refs are not scanned. Targets in them still resolve. */
@@ -31,9 +47,11 @@ export interface Config {
    */
   readonly yamlValues: readonly string[];
   readonly rules: Readonly<Partial<Record<RuleId, RuleSetting>>>;
+  /** The first rule that names a file renders it. */
+  readonly render: readonly RenderRule[];
 }
 
-export const DEFAULT_CONFIG: Config = { exclude: [], protocols: DEFAULT_PROTOCOLS, yamlValues: [], rules: {} };
+export const DEFAULT_CONFIG: Config = { exclude: [], protocols: DEFAULT_PROTOCOLS, yamlValues: [], rules: {}, render: [] };
 
 export class ConfigError extends Error {}
 
@@ -78,17 +96,34 @@ export function parseConfig(text: string, file = "interref.toml"): Config {
   return file.endsWith(".json") ? parseJsonConfig(text, file) : parseTomlConfig(text, file);
 }
 
+/** Checks the `[[render]]` tables once all their keys are read. */
+function checkRender(render: readonly { files?: string[]; command?: string[] }[], where: string): RenderRule[] {
+  return render.map(({ files, command }) => {
+    if (files === undefined || files.length === 0) throw new ConfigError(`${where}: render needs files, an array of globs`);
+    if (command === undefined || command.length === 0) {
+      throw new ConfigError(`${where}: render needs command, an array with the program and its arguments`);
+    }
+    return { files, command };
+  });
+}
+
 function parseTomlConfig(text: string, file: string): Config {
   const exclude: string[] = [];
   let protocols: string[] | undefined;
   const yamlValues: string[] = [];
   const rules: Partial<Record<RuleId, RuleSetting>> = {};
+  const render: { files?: string[]; command?: string[] }[] = [];
   let table = "";
   const lines = text.split(/\r?\n/u);
   for (let i = 0; i < lines.length; i++) {
     const where = `${file}:${i + 1}`;
     let line = stripComment(lines[i] ?? "").trim();
     if (line === "") continue;
+    if (line === "[[render]]") {
+      table = "render";
+      render.push({});
+      continue;
+    }
     const header = /^\[([A-Za-z0-9_-]+)\]$/u.exec(line);
     if (header?.[1] !== undefined) {
       table = header[1];
@@ -100,7 +135,8 @@ function parseTomlConfig(text: string, file: string): Config {
     const key = pair[1];
     let value = pair[2];
 
-    if (table === "" && (key === "exclude" || key === "protocols" || key === "yaml-values")) {
+    const rule = table === "render" ? render.at(-1) : undefined;
+    if ((table === "" && (key === "exclude" || key === "protocols" || key === "yaml-values")) || (rule !== undefined && (key === "files" || key === "command"))) {
       // Arrays may span lines: keep reading until the closing bracket.
       while (!value.trimEnd().endsWith("]") && i + 1 < lines.length) {
         i++;
@@ -110,7 +146,8 @@ function parseTomlConfig(text: string, file: string): Config {
       const array = /^\[(.*)\]$/su.exec(value.trim());
       if (array?.[1] === undefined) throw new ConfigError(`${where}: ${key} must be an array of strings`);
       const items = (array[1].match(/"(?:[^"\\]|\\.)*"|'[^']*'|[^,\s]+/gu) ?? []).map((item) => parseString(item, where));
-      if (key === "exclude") exclude.push(...items);
+      if (rule !== undefined && (key === "files" || key === "command")) rule[key] = items;
+      else if (key === "exclude") exclude.push(...items);
       else if (key === "yaml-values") yamlValues.push(...items);
       else {
         checkProtocols(items, where);
@@ -125,7 +162,7 @@ function parseTomlConfig(text: string, file: string): Config {
       throw new ConfigError(`${where}: unknown key ${key}`);
     }
   }
-  return { exclude, protocols: protocols ?? DEFAULT_PROTOCOLS, yamlValues, rules };
+  return { exclude, protocols: protocols ?? DEFAULT_PROTOCOLS, yamlValues, rules, render: checkRender(render, file) };
 }
 
 const isStringArray = (value: unknown): value is string[] =>
@@ -145,6 +182,7 @@ function parseJsonConfig(text: string, file: string): Config {
   let protocols: readonly string[] = DEFAULT_PROTOCOLS;
   const yamlValues: string[] = [];
   const rules: Partial<Record<RuleId, RuleSetting>> = {};
+  const render: { files?: string[]; command?: string[] }[] = [];
   for (const [key, value] of Object.entries(data)) {
     if (key === "exclude" || key === "protocols" || key === "yaml-values") {
       if (!isStringArray(value)) throw new ConfigError(`${file}: ${key} must be an array of strings`);
@@ -163,11 +201,22 @@ function parseJsonConfig(text: string, file: string): Config {
         }
         rules[rule] = setting;
       }
+    } else if (key === "render") {
+      if (!Array.isArray(value) || !value.every(isObject)) throw new ConfigError(`${file}: render must be an array of objects`);
+      for (const entry of value) {
+        const rule: { files?: string[]; command?: string[] } = {};
+        for (const [name, items] of Object.entries(entry)) {
+          if (name !== "files" && name !== "command") throw new ConfigError(`${file}: unknown key ${name} in render`);
+          if (!isStringArray(items)) throw new ConfigError(`${file}: ${name} must be an array of strings`);
+          rule[name] = items;
+        }
+        render.push(rule);
+      }
     } else {
       throw new ConfigError(`${file}: unknown key ${key}`);
     }
   }
-  return { exclude, protocols, yamlValues, rules };
+  return { exclude, protocols, yamlValues, rules, render: checkRender(render, file) };
 }
 
 /**

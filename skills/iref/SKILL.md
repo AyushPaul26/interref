@@ -56,22 +56,32 @@ only to the page.
 
 ### Stamps
 
-A ref can end in a stamp: `@` and 8 hex digits of the SHA-256 of the target
-file's text, as in `sync:/docs/auth.md#token-lifetime@f24671a0`. The stamp says
-that someone checked the ref against that text. When the text changes,
-`iref check` fails on the ref (`stale-stamp`).
+A ref can end in a stamp: `@` and 8 hex digits of the SHA-256 of the target's
+text, as in `sync:/docs/auth.md#token-lifetime@f24671a0`. The stamp says that
+someone checked the ref against that text. When the text changes, `iref check`
+fails on the ref (`stale-stamp`).
 
-- The stamp always covers the whole file, also when the ref has a heading. A
-  change anywhere in the file makes the stamp stale. A directory, or a file
-  that is binary or cannot be read, has no stamp (`invalid-stamp`).
+- With a heading, the stamp covers the section: the heading and its
+  subsections. A ref cannot name a heading that is in a block quote or a list
+  item (`missing-anchor`): name the heading of the section around it. Without
+  a heading, it covers the whole file. A directory, or a
+  file that is binary or cannot be read, has no stamp (`invalid-stamp`).
+- If the config file has a `render` rule for the target, the target is a
+  template, and the stamp covers its rendered text. `iref check` then tells
+  you that "the rendered text" changed. The file in the repo can be the same:
+  a value that the template uses changed. Find that value, for example with
+  the render command of the config, before you update the file with the ref.
+  If `iref check` stops because the render command is not trusted, tell the
+  user. Do not pass `--trust` unless the user said that the repo is trusted.
 - Line ends, trailing spaces, blank lines, stamps, refs in comments and the
-  comments that hold only refs do not count. Adding a ref to a file does not
-  make other stamps stale. The other text of comments counts, docstrings too.
+  comments that hold only refs do not count. Adding a ref to a section does
+  not make other stamps stale. The other text of comments counts, docstrings
+  too.
 - A ref without a stamp works as before.
 - Never write or change a stamp by hand. Stamp only the refs that you
   reviewed: after you checked the refs in a file to a target, run
-  `iref stamp <file> --to <target file>`. `--add sync` also stamps the `sync:`
-  refs that have none.
+  `iref stamp <file> --to <target file>#<heading>`. `--add sync` also stamps
+  the `sync:` refs that have none.
 
 ## Put the ref in a comment
 
@@ -142,8 +152,8 @@ repo root.
 
 | Command | Use |
 |---|---|
-| `iref check [<path>...]` | Find broken refs. Exit 1 if there is one. Each error tells the rule and, if possible, a fix. Under a stale stamp, it lists every ref to the changed file and to its headings. |
-| `iref stamp <path>... --to <file>` | Write the current stamp into each stamped ref in the paths to that file and its headings (no `--to`: all). Add `--add sync` to also stamp the `sync:` refs that have none. Exit 1 if one of them is broken or a file is not written. |
+| `iref check [<path>...]` | Find broken refs. Exit 1 if there is one. Each error tells the rule and, if possible, a fix. Under a stale stamp, it lists every ref to the changed section, to a section in it or around it, and to its file. |
+| `iref stamp <path>... --to <file>#<heading>` | Write the current stamp into each stamped ref in the paths to that heading (`--to <file>`: to the file or its headings; no `--to`: all). Add `--add sync` to also stamp the `sync:` refs that have none. Exit 1 if one of them is broken or a file is not written. |
 | `iref links <file>...` | Show the refs in the files and their targets. Exit 1 if one is broken. |
 | `iref links <file> --to <file>` | Show only the refs that reach the second file. Add `-r` to see each chain. |
 | `iref backlinks <path>...` | Show the refs in the repo that point to the files or directories. Exit 1 if one is broken. Give a path without `#fragment`. |
@@ -169,7 +179,7 @@ lines around each ref), `-T N` (show the first N lines of the target),
 4. Run `iref check`. Fix all errors. A new target file gives a
    `target-ignored` warning until you `git add` it.
 5. If the other refs of the same protocol in the repo have stamps, stamp the
-   new ones: `iref stamp --add sync <file> --to <target file>`.
+   new ones: `iref stamp --add sync <file> --to <target file>#<heading>`.
 6. Run the project's tests and docs build. A changed docstring or an HTML
    comment can change output that a check reads.
 
@@ -199,15 +209,15 @@ lines around each ref), `-T N` (show the first N lines of the target),
 1. Run `iref links <file>` and `iref backlinks <file>`.
 2. For each `sync:` link, read the other file and update it to agree with your
    change.
-3. Run `iref check`. A stamp on a ref to the file that you changed is now
+3. Run `iref check`. A stamp on a ref to the section that you changed is now
    stale. Follow "Fix a stale stamp".
 
 ### Fix a stale stamp
 
-1. Run `iref check`. Under the first stale stamp of a file, it lists every ref
-   in the repo to that file or to one of its headings, also the refs without a
-   stamp.
-2. Find what changed in the file since the ref was stamped. Find the commit
+1. Run `iref check`. Under the first stale stamp of a section, it lists every
+   ref in the repo to that section, also the refs without a stamp, and the
+   refs to a section in it or around it and to its whole file.
+2. Find what changed in the section since the ref was stamped. Find the commit
    that wrote the stamp, then compare the target with it:
 
    ```sh
@@ -216,13 +226,11 @@ lines around each ref), `-T N` (show the first N lines of the target),
    ```
 
 3. For each ref in the list, read the file that holds it and update the file
-   to agree with the target. A change in one section of the target can be
-   unrelated to a ref to another heading: then the file needs no update, but
-   still stamp the ref. If you are not sure that it agrees, tell the user and
-   do not stamp it.
+   to agree with the section. If you are not sure that it agrees, tell the
+   user and do not stamp it.
 4. Run `iref check`. Fix the errors other than the stale stamps that you
    checked.
-5. Run `iref stamp <file>... --to <target file>` with the files that
+5. Run `iref stamp <file>... --to <target file>#<heading>` with the files that
    you checked. Stamp only the refs that you reviewed: the stamp says that
    its file agrees with the target. Without `--to`, `iref stamp` also stamps
    the other stamped refs in the files.
@@ -289,7 +297,7 @@ heading fragment, so you can filter by `#heading-slug`.
 | Rule | Error when |
 |---|---|
 | `missing-file` | The target does not exist, or a trailing `/` names a file. |
-| `missing-anchor` | The heading is not in the target, or the target is not Markdown. |
+| `missing-anchor` | The heading is not in the target, the heading is in a block quote or a list item, or the target is not Markdown. |
 | `unsupported-fragment` | The fragment is `#L…` or `#^…`. |
 | `bare-path` | The path does not start with `/`, `./` or `../`. |
 | `escapes-root` | `..` goes above the repo root. |

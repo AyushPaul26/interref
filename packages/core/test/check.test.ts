@@ -115,13 +115,22 @@ describe("checkText", () => {
   });
 
   it("checks stamps, and keeps the stamp in a fix", () => {
-    // A stamp covers the whole file, also in a ref to one of its headings.
-    const auth = createHash("sha256").update("# Auth\n## Token lifetime\nText.").digest("hex").slice(0, 8);
-    assert.equal(only("src/auth/session.ts", `iref:/docs/auth.md#token-lifetime@${auth}`).status, "ok");
-    assert.equal(only("src/auth/session.ts", `iref:/docs/auth.md@${auth}`).status, "ok");
+    const lifetime = createHash("sha256").update("## Token lifetime\nText.").digest("hex").slice(0, 8);
+    assert.equal(only("src/auth/session.ts", `iref:/docs/auth.md#token-lifetime@${lifetime}`).status, "ok");
+    // A stamp of interref 0.5 covers the whole file. It is good while the file is the same.
+    const whole = createHash("sha256").update("# Auth\n## Token lifetime\nText.").digest("hex").slice(0, 8);
+    assert.equal(only("src/auth/session.ts", `iref:/docs/auth.md#token-lifetime@${whole}`).status, "ok");
+    assert.equal(only("src/auth/session.ts", `iref:/docs/auth.md@${whole}`).status, "ok");
+    // A strict check reports it, with the stamp of the section as the fix.
+    const strict = (text: string) => checkText(repo, "src/auth/session.ts", `// ${text}`, { strict: true })[0];
+    const old = strict(`iref:/docs/auth.md#token-lifetime@${whole}`);
+    assert.equal(old?.rule, "whole-file-stamp");
+    assert.equal(old?.status, "error");
+    assert.deepEqual(old?.suggestions, [`iref:/docs/auth.md#token-lifetime@${lifetime}`]);
+    assert.equal(strict(`iref:/docs/auth.md#token-lifetime@${lifetime}`)?.status, "ok");
+    assert.equal(strict(`iref:/docs/auth.md@${whole}`)?.status, "ok");
     const stale = only("src/auth/session.ts", "iref:/docs/auth.md#token-lifetime@00000000");
     assert.equal(stale.rule, "stale-stamp");
-    assert.equal(stale.message, "docs/auth.md changed since this ref was stamped");
     assert.equal(stale.stamp, "00000000");
     // A fix keeps the stamp, so that the next check compares it with the new target.
     assert.deepEqual(only("docs/tokens.md", "iref:./auth.md#token-lifetimes@00000000").suggestions, [
@@ -263,5 +272,55 @@ describe("scanRepo and RefGraph", () => {
       ["a.md", "b.md", "c.md"],
     ]);
     assert.deepEqual(graph.pathsBetween("a.md", "c.md", 1), [["a.md", "c.md"]]);
+  });
+});
+
+describe("a heading in a block quote or a list item", () => {
+  let fixture: ReturnType<typeof makeRepo>;
+  let repo: Repo;
+
+  before(async () => {
+    fixture = makeRepo({
+      "docs/spec.md": "# Spec\n\n## B\n\nText.\n\n> # Quoted\n> q\n\n- ## Quoted\n\n## C\n\nMore.\n\n## Quoted\n",
+      "docs/top.md": "> # Only\n",
+      "docs/emoji.md": "# Parent\n\n## \u{1f600}\n\n> # Note\n",
+      "src/a.ts": "x\n",
+    });
+    repo = await Repo.open(fixture.root);
+  });
+  after(() => fixture.dispose());
+
+  const only = (text: string) => {
+    const [record] = checkText(repo, "src/a.ts", `// ${text}`);
+    assert.ok(record);
+    return record;
+  };
+
+  it("is not a target of a ref, and the fix names the section around it", () => {
+    for (const slug of ["quoted", "quoted-1"]) {
+      const nested = only(`sync:/docs/spec.md#${slug}@00000000`);
+      assert.equal(nested.status, "error");
+      assert.equal(nested.rule, "missing-anchor");
+      assert.match(nested.message ?? "", new RegExp(`^the heading #${slug} of docs/spec\\.md is in a block quote or a list item`, "u"));
+      assert.deepEqual(nested.suggestions, ["sync:/docs/spec.md#b@00000000"]);
+      assert.equal(repo.stamp("docs/spec.md", slug), undefined);
+      assert.equal(repo.section("docs/spec.md", slug), undefined);
+    }
+    // No section is around it: the fix is the file.
+    assert.deepEqual(only("iref:/docs/top.md#only").suggestions, ["iref:/docs/top.md"]);
+    // The heading around it has an empty slug, so a ref cannot name it either.
+    assert.deepEqual(only("iref:/docs/emoji.md#note").suggestions, ["iref:/docs/emoji.md"]);
+    assert.deepEqual(checkText(repo, "docs/emoji.md", "<!-- iref:#note -->")[0]?.suggestions, []);
+    // Such a heading is not a suggestion for a heading that the file does not have.
+    const missing = checkText(repo, "docs/emoji.md", "<!-- iref:#x -->")[0];
+    assert.equal(missing?.message, "no heading #x in docs/emoji.md");
+    assert.deepEqual(missing?.suggestions, []);
+  });
+
+  it("takes its slug as on GitHub, and is not a suggestion for another slug", () => {
+    assert.equal(only("iref:/docs/spec.md#quoted-2").status, "ok");
+    assert.deepEqual(only("iref:/docs/spec.md#quote").suggestions, ["iref:/docs/spec.md#quoted-2"]);
+    // The section of B has the quote and the list, and ends at C.
+    assert.deepEqual(repo.section("docs/spec.md", "b"), { first: 2, last: 11 });
   });
 });

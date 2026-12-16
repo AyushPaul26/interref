@@ -1,12 +1,12 @@
 /**
  * Stamps. A ref can end in `@` and 8 hex digits, for example `#tokens@3f9a1c2e`: the start of the
- * SHA-256 of the text of its target file when someone last checked the ref. A heading fragment does
- * not change what the stamp covers: it is always the whole file. When the file changes, the stamp no
- * longer matches, and `check` reports the ref.
+ * SHA-256 of its target's text when someone last checked the ref. When the target changes, the stamp
+ * no longer matches, and `check` reports the ref.
  */
 
 import { createHash } from "node:crypto";
 import { commentSpans, findRefs, type Span } from "./comments.js";
+import type { Heading } from "./markdown.js";
 import type { Repo } from "./repo.js";
 import { resolveTarget } from "./resolve.js";
 import { DEFAULT_PROTOCOLS, scanRefs, type RefMatch } from "./syntax.js";
@@ -55,9 +55,9 @@ export function literalPath(repo: Repo, source: string, match: RefMatch): RefMat
  * not change the stamp. The other text of comments counts, doc comments and docstrings too. With `values`
  * (a YAML file that the config names in `yaml-values`), a ref in a value counts, but its stamp does
  * not; `read` tells a stamp from the end of a path such as `/lib/v@1a2b3c4d` (see `literalPath`). A
- * removed span keeps its line breaks, so the text before it and after it stays on separate lines. A
- * byte order mark, line ends (also a lone `\r`) and trailing spaces do not count. The byte order mark
- * is removed before the comments are found, so that it does not hide a docstring on the first line.
+ * removed span keeps its line breaks, so each line keeps its number. A byte order mark, line ends
+ * (also a lone `\r`) and trailing spaces do not count. The byte order mark is removed before the
+ * comments are found, so that it does not hide a docstring on the first line.
  */
 export function stampLines(
   path: string,
@@ -134,10 +134,33 @@ function withoutRefs(text: string, refs: readonly RefMatch[], offset: number): s
 }
 
 /**
- * The stamp of a file from its `stampLines`. Blank lines do not count, so with `stampLines`, adding a
- * ref to the text does not change its stamp.
+ * The lines of the section under the heading `slug`, from `first` up to `last` (not included, and
+ * 0-based): the heading and its subsections, up to the next heading of the same or a higher level.
+ * A heading in a block quote or a list item does not end a section and has no section of its own:
+ * it is part of the text around it. Without a slug, the whole file. Undefined when no heading has
+ * the slug, or when the heading is in a block quote or a list item.
+ *
+ * A section has its heading line at least. Two headings can be on one line, because only `\n` ends
+ * a line here and Markdown also ends one at a lone `\r`. The section then includes the next heading.
  */
-export function stampOf(lines: readonly string[]): string {
-  const kept = lines.filter((line) => line !== "");
+export function sectionLines(headings: readonly Heading[], slug?: string): { first: number; last: number } | undefined {
+  if (slug === undefined) return { first: 0, last: Number.POSITIVE_INFINITY };
+  const index = headings.findIndex((heading) => heading.slug === slug);
+  const heading = headings[index];
+  if (heading === undefined || heading.nested) return undefined;
+  const next = headings.slice(index + 1).find((candidate) => candidate.level <= heading.level && !candidate.nested);
+  return { first: heading.line - 1, last: next === undefined ? Number.POSITIVE_INFINITY : Math.max(next.line - 1, heading.line) };
+}
+
+/**
+ * The stamp of a file from its `stampLines`, or of its section under the heading `slug` (see
+ * `sectionLines`). Blank lines do not count, so with `stampLines`, adding a ref to the text does not
+ * change its stamp. Undefined when the section is (no heading has the slug, or the heading is in
+ * a block quote or a list item).
+ */
+export function stampOf(lines: readonly string[], headings: readonly Heading[] = [], slug?: string): string | undefined {
+  const section = sectionLines(headings, slug);
+  if (section === undefined) return undefined;
+  const kept = lines.slice(section.first, section.last).filter((line) => line !== "");
   return createHash("sha256").update(kept.join("\n")).digest("hex").slice(0, 8);
 }

@@ -288,7 +288,8 @@ export class Completion implements vscode.CompletionItemProvider {
       if (!target.ok || !isMarkdownPath(target.value.path)) return undefined;
       const headings = repo.headings(target.value.path);
       const range = new vscode.Range(position.translate(0, -typedFragment.length), position);
-      return headings.map((heading) => {
+      // A ref cannot name a heading in a block quote or a list item, or one with an empty slug.
+      return headings.filter((heading) => !heading.nested && heading.slug !== "").map((heading) => {
         const item = new vscode.CompletionItem(heading.slug, vscode.CompletionItemKind.Reference);
         item.detail = `${"#".repeat(heading.level)} ${heading.text}`;
         item.range = range;

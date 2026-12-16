@@ -2,13 +2,14 @@
 
 import { posix } from "node:path";
 import { findRefs } from "./comments.js";
-import { isMarkdownPath } from "./markdown.js";
+import { isMarkdownPath, type Heading } from "./markdown.js";
 import type { EntryKind, Repo } from "./repo.js";
 import {
   formatRef,
   parseFragment,
   resolveTarget,
   RULE_SEVERITY,
+  RULES_OFF_BY_DEFAULT,
   type HeadingFragment,
   type RuleId,
 } from "./resolve.js";
@@ -85,8 +86,33 @@ export function similarPaths(repo: Repo, path: string): string[] {
   return closest(path, siblings, Math.max(2, Math.floor(posix.basename(path).length / 3)));
 }
 
+/** Slugs that the author probably meant: a near spelling, or a longer slug that starts with `slug`. */
+export function similarSlugs(slug: string, slugs: readonly string[]): string[] {
+  const prefixed = slugs.filter((candidate) => slug !== "" && candidate.startsWith(slug));
+  const spelled = closest(slug, slugs, Math.max(3, Math.floor(slug.length / 3)));
+  return [...new Set([...spelled, ...prefixed])].slice(0, MAX_SUGGESTIONS);
+}
+
+/**
+ * The slugs of the headings that a ref can name: those that are not in a block quote or a list
+ * item, and whose slug is not empty (a heading with only an emoji has an empty slug).
+ */
+export function topLevelSlugs(headings: readonly Heading[]): string[] {
+  return headings.filter((heading) => !heading.nested && heading.slug !== "").map((heading) => heading.slug);
+}
+
+/** Why a ref cannot name a heading that is in a block quote or a list item. */
+export function nestedHeadingMessage(slug: string, path: string): string {
+  return `the heading #${slug} of ${path} is in a block quote or a list item, and such a heading has no section; name the heading of the section around it`;
+}
+
+export interface CheckOptions {
+  /** Also apply the rules that are off by default (see `RULES_OFF_BY_DEFAULT`), when the config sets no level for them. */
+  readonly strict?: boolean;
+}
+
 /** Checks one ref written in `source` (a repo-relative path), with the rule settings of the config. */
-export function checkRef(repo: Repo, source: string, written: RefMatch, lines: LineIndex): RefRecord {
+export function checkRef(repo: Repo, source: string, written: RefMatch, lines: LineIndex, options: CheckOptions = {}): RefRecord {
   const match = literalPath(repo, source, written);
   const position = lines.position(match.start);
   let base: Omit<RefRecord, "status" | "suggestions"> = {
@@ -97,7 +123,7 @@ export function checkRef(repo: Repo, source: string, written: RefMatch, lines: L
     ...(match.stamp === undefined ? {} : { stamp: match.stamp }),
   };
   const problem = (rule: RuleId, message: string, suggestions: readonly string[] = [], target?: ResolvedTarget): RefRecord => {
-    const setting = repo.config.rules[rule] ?? RULE_SEVERITY[rule];
+    const setting = repo.config.rules[rule] ?? (RULES_OFF_BY_DEFAULT.has(rule) && options.strict !== true ? "off" : RULE_SEVERITY[rule]);
     const located = { ...base, ...(target === undefined ? {} : { target }) };
     if (setting === "off") return { ...located, status: "ok", suggestions: [] };
     return { ...located, status: setting, rule, message, suggestions };
@@ -165,12 +191,24 @@ export function checkRef(repo: Repo, source: string, written: RefMatch, lines: L
       return problem("missing-anchor", "only Markdown files have heading fragments", withoutFragment, target);
     }
     const headings = repo.headings(path);
-    const heading = headings.find((candidate) => candidate.slug === slug);
-    if (heading === undefined) {
-      const slugs = headings.map((candidate) => candidate.slug);
-      const prefixed = slugs.filter((candidate) => slug !== "" && candidate.startsWith(slug));
-      const spelled = closest(slug, slugs, Math.max(3, Math.floor(slug.length / 3)));
-      const near = [...new Set([...spelled, ...prefixed])].slice(0, MAX_SUGGESTIONS);
+    const index = headings.findIndex((candidate) => candidate.slug === slug);
+    const heading = headings[index];
+    if (heading?.nested === true) {
+      // The section around it: the last heading before it that is not in a block quote or a list item.
+      const around = headings.slice(0, index).findLast((candidate) => !candidate.nested);
+      return problem(
+        "missing-anchor",
+        nestedHeadingMessage(slug, path),
+        // A heading can have an empty slug (its text is only an emoji), and a ref cannot name it either.
+        around === undefined || around.slug === "" ? withoutFragment : [rewrite(path, "file", around.slug)],
+        target,
+      );
+    }
+    // Without a render command (the editor), the headings of a rendered file are those of its text
+    // in the repo. The rendered text can have more, so a heading that is not there is not an error,
+    // and no near slug is offered as a fix. The target then has no line.
+    if (heading === undefined && repo.stampKnown(path)) {
+      const near = similarSlugs(slug, topLevelSlugs(headings));
       const hint = near[0] === undefined ? "" : `; did you mean #${near[0]}?`;
       return problem(
         "missing-anchor",
@@ -179,17 +217,36 @@ export function checkRef(repo: Repo, source: string, written: RefMatch, lines: L
         target,
       );
     }
-    target = { ...target, line: heading.line };
+    if (heading !== undefined) target = { ...target, line: heading.line };
   }
 
-  // A stamp covers the whole file, also in a ref to one of its headings.
-  if (match.stamp !== undefined) {
-    const stamp = kind === "file" ? repo.stamp(path) : undefined;
+  // Without a render command (the editor), the stamps of a rendered file are not known: accept them.
+  if (match.stamp !== undefined && (kind !== "file" || repo.stampKnown(path))) {
+    const slug = target.fragment?.slug;
+    const stamp = kind === "file" ? repo.stamp(path, slug) : undefined;
     if (stamp === undefined) {
       const what = kind === "directory" ? "a directory" : "a file that is binary or cannot be read";
       return problem("invalid-stamp", `${what} has no stamp`, [format(path, kind)], target);
     }
-    if (stamp !== match.stamp) return problem("stale-stamp", `${path} changed since this ref was stamped`, [], target);
+    // Up to interref 0.5, a stamp covered the whole file, also with a heading. Such a stamp stays
+    // good while the file is the same, because the section is then the same too. It does not for a
+    // rendered file: its text in the repo can be the same when its rendered text is not. This
+    // support is temporary, and a strict check already reports such a stamp.
+    const whole = slug !== undefined && !repo.isRendered(path) && repo.stamp(path) === match.stamp;
+    if (stamp !== match.stamp && !whole) {
+      const section = slug === undefined ? path : `${path}#${slug}`;
+      const what = repo.isRendered(path) ? `the rendered text of ${section}` : section;
+      return problem("stale-stamp", `${what} changed since this ref was stamped`, [], target);
+    }
+    if (stamp !== match.stamp) {
+      const old = problem(
+        "whole-file-stamp",
+        `this stamp of interref 0.5 covers the whole of ${path}, not the section; run stamp --migrate`,
+        [`${format(path, kind)}@${stamp}`],
+        target,
+      );
+      if (old.status !== "ok") return old;
+    }
   }
 
   if (warning !== undefined) return problem(warning.rule, warning.message, [], target);
@@ -201,12 +258,12 @@ export function checkRef(repo: Repo, source: string, written: RefMatch, lines: L
  * config names in `yaml-values`, it also scans and checks the refs in the YAML values. A file has
  * no refs if the config excludes it or if its language is not known.
  */
-export function checkText(repo: Repo, source: string, text: string): RefRecord[] {
+export function checkText(repo: Repo, source: string, text: string, options: CheckOptions = {}): RefRecord[] {
   if (repo.isExcluded(source)) return [];
   const matches = findRefs(source, text, repo.config.protocols, repo.readsYamlValues(source));
   if (matches.length === 0) return [];
   const lines = new LineIndex(text);
-  return matches.map((match) => checkRef(repo, source, match, lines));
+  return matches.map((match) => checkRef(repo, source, match, lines, options));
 }
 
 export interface RepoScan {
@@ -216,7 +273,7 @@ export interface RepoScan {
 }
 
 /** Checks the refs in every repo file accepted by `include` and not excluded by the config. */
-export function scanRepo(repo: Repo, include: (path: string) => boolean = () => true): RepoScan {
+export function scanRepo(repo: Repo, include: (path: string) => boolean = () => true, options: CheckOptions = {}): RepoScan {
   const records: RefRecord[] = [];
   let filesScanned = 0;
   for (const path of [...repo.files].sort()) {
@@ -224,7 +281,7 @@ export function scanRepo(repo: Repo, include: (path: string) => boolean = () => 
     const text = repo.text(path);
     if (text === undefined) continue;
     filesScanned++;
-    records.push(...checkText(repo, path, text));
+    records.push(...checkText(repo, path, text, options));
   }
   return { records, filesScanned };
 }

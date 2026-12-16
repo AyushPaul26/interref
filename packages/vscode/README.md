@@ -6,9 +6,13 @@ This extension makes `iref:` links in comments clickable, and it shows broken li
 - Hover over a ref to see the start of its target.
 - Broken refs and stale stamps show in Problems. Cmd/Ctrl+. offers fixes. After you check a ref with a
   stale stamp, run `interref stamp <file> --to <target>` to write the new stamp.
+- For a file that a `render` rule of the config file names, the extension does not run the render
+  command. It finds the headings in the text of the repo file, and it does not check the stamps of
+  refs to that file. Run `interref check` in a terminal to check them.
 - "Copy ref" in the editor or explorer context menu copies `iref:/path#heading`.
 - In a comment, or in a YAML value that can be a ref, type `iref:/`, `iref:./` or `#` to get
-  completions for paths and headings. `iref:`, `sync:` and the other protocols in the config file
+  completions for paths and headings. A heading in a block quote or a list item is not in the
+  list, because a ref cannot name it. `iref:`, `sync:` and the other protocols in the config file
   work the same way.
 - "interref: Show ref graph" opens the link graph around a file, or for the whole repo. You must
   install a viewer extension first: Draw.io Integration (`hediet.vscode-drawio`, the default), or
