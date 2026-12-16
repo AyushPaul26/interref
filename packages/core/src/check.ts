@@ -204,7 +204,10 @@ export function checkRef(repo: Repo, source: string, written: RefMatch, lines: L
         target,
       );
     }
-    if (heading === undefined) {
+    // Without a render command (the editor), the headings of a rendered file are those of its text
+    // in the repo. The rendered text can have more, so a heading that is not there is not an error,
+    // and no near slug is offered as a fix. The target then has no line.
+    if (heading === undefined && repo.stampKnown(path)) {
       const near = similarSlugs(slug, topLevelSlugs(headings));
       const hint = near[0] === undefined ? "" : `; did you mean #${near[0]}?`;
       return problem(
@@ -214,7 +217,7 @@ export function checkRef(repo: Repo, source: string, written: RefMatch, lines: L
         target,
       );
     }
-    target = { ...target, line: heading.line };
+    if (heading !== undefined) target = { ...target, line: heading.line };
   }
 
   // Without a render command (the editor), the stamps of a rendered file are not known: accept them.

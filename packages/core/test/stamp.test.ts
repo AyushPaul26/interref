@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { extractHeadings } from "../src/markdown.js";
@@ -221,6 +221,58 @@ describe("stamps of rendered files", () => {
     assert.equal(repo.stampKnown("docs/limits.md"), false);
     assert.equal(checkText(repo, "src/a.ts", "// sync:/docs/limits.md#tokens@00000000")[0]?.status, "ok");
     assert.equal(checkText(repo, "src/a.ts", "// sync:/docs/plain.md#part@00000000")[0]?.rule, "stale-stamp");
+  });
+
+  it("accepts a heading that only the rendered text can have when no render command runs", () => {
+    const repo = open(null);
+    // The template makes the heading #table. The text in the repo does not have it, and #tokens is no fix.
+    const made = checkText(repo, "src/a.ts", "// sync:/docs/limits.md#table")[0];
+    assert.equal(made?.status, "ok");
+    assert.deepEqual(made?.suggestions, []);
+    assert.deepEqual(made?.target, { path: "docs/limits.md", kind: "file", fragment: { kind: "heading", slug: "table" } });
+    assert.equal(checkText(repo, "src/a.ts", "// sync:/docs/limits.md#tokens")[0]?.target?.line, 3);
+    assert.equal(checkText(repo, "src/a.ts", "// sync:/docs/plain.md#table")[0]?.rule, "missing-anchor");
+    // With the command, the rendered text gives the answer.
+    assert.equal(checkText(open(render(15)), "src/a.ts", "// sync:/docs/limits.md#tabel")[0]?.rule, "missing-anchor");
+  });
+
+  it("runs no render command unless the caller gives a renderer", () => {
+    const repo = new Repo(fixture.root, ["docs/limits.md", "src/a.ts"], [], undefined, {
+      ...DEFAULT_CONFIG,
+      // The program would write a file if it ran.
+      render: [{ files: ["docs/limits.md"], command: [process.execPath, "-e", 'require("node:fs").writeFileSync("ran", "")'] }],
+    });
+    assert.equal(repo.stampKnown("docs/limits.md"), false);
+    assert.equal(repo.stamp("docs/limits.md"), repo.sourceStamp("docs/limits.md"));
+    assert.equal(existsSync(join(fixture.root, "ran")), false);
+    assert.equal(open(render(15)).withoutRenderer().stampKnown("docs/limits.md"), false);
+  });
+
+  it("does not send a file that cannot be read to the command, and fails only for a necessary file with no text", () => {
+    const runs: (readonly string[])[] = [];
+    // docs/gone.md is in the file list but not on disk, as a file that a sparse checkout leaves out.
+    const repo = new Repo(fixture.root, ["docs/gone.md", "docs/limits.md", "docs/plain.md", "src/a.ts"], [], undefined, {
+      ...DEFAULT_CONFIG,
+      render: [{ files: ["docs/**"], command: ["render"] }],
+    }, (root, rule, files) => {
+      runs.push(files);
+      // The command gives no text for docs/plain.md.
+      return new Map([...render(15)(root, rule, files)].filter(([file]) => file !== "docs/plain.md"));
+    });
+    assert.ok(repo.stamp("docs/limits.md", "table"));
+    assert.equal(repo.stamp("docs/gone.md"), undefined);
+    assert.equal(checkText(repo, "src/a.ts", "// sync:/docs/gone.md@00000000")[0]?.rule, "invalid-stamp");
+    assert.throws(() => repo.stamp("docs/plain.md"), (error: unknown) =>
+      error instanceof RenderError && error.message === "render command render gave no text for docs/plain.md");
+    assert.deepEqual(runs, [["docs/limits.md", "docs/plain.md"]]);
+  });
+
+  it("gives the texts that the command prints, and fails when the output is not a JSON object", () => {
+    const print = (output: string) => ({ files: ["docs/**"], command: [process.execPath, "-e", `console.log(${JSON.stringify(output)})`] });
+    const texts = renderWithCommand(fixture.root, print('{"docs/a.md": "# A", "docs/b.md": 1}'), ["docs/a.md", "docs/b.md", "docs/c.md"]);
+    assert.deepEqual([...texts], [["docs/a.md", "# A"]]);
+    assert.throws(() => renderWithCommand(fixture.root, print("[]"), ["docs/a.md"]), /did not print a JSON object$/u);
+    assert.throws(() => renderWithCommand(fixture.root, print("no"), ["docs/a.md"]), /did not print JSON$/u);
   });
 
   it("runs the command once for all the files of a rule, and fails when it fails", () => {

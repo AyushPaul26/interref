@@ -515,6 +515,13 @@ describe("rendered files and the stamps of interref 0.5", () => {
     // A check that needs no rendered file does not run the command.
     write("src/c.py", "# iref:/docs/plain.md#part\n");
     assert.equal(run("check", "src/c.py").code, 0);
+    // A stale stamp lists the refs of the whole repo to its section. That needs no rendered file
+    // either, also when other files have refs to rendered files.
+    write("tools/d.py", "# sync:/docs/plain.md#part@00000000\n");
+    const stale = run("check", "tools/d.py");
+    assert.equal(stale.code, 1);
+    assert.equal(stale.stderr, "");
+    assert.match(stale.stdout, /^tools\/d\.py:1:3 .*\[stale-stamp\]\n {2}refs to docs\/plain\.md#part:\n {4}src\/a\.py:3:3 .*\n {4}src\/b\.py:2:3 .*\n {4}src\/c\.py:1:3 .*\n {4}tools\/d\.py:1:3 .*\n1 broken ref \(1 refs in 1 file\)$/mu);
   });
 });
 

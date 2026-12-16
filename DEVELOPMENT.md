@@ -84,9 +84,11 @@ A heading in a block quote or a list item is `nested`. It takes its slug, so tha
 agree with GitHub, but it has no section and a ref cannot name it (`missing-anchor`).
 
 For a file that a `render` rule of the config names, `Repo` gets the text from the command of the
-rule (`renderWithCommand` in `repo.ts`), and the headings and stamps come from that text. The
-extension opens its repos with no renderer, so that opening a folder starts no program. `Repo.sourceStamp`
-is the stamp of interref 0.5, for `stamp --migrate`.
+rule (`renderWithCommand` in `repo.ts`), and the headings and stamps come from that text. A `Repo`
+has no renderer unless its caller passes one, because a render command is a program that the repo
+names. The extension passes none, so that opening a folder starts no program. Without a renderer,
+`checkRef` accepts each stamp of a rendered file, and each heading that its text in the repo does
+not have (`Repo.stampKnown`). `Repo.sourceStamp` is the stamp of interref 0.5, for `stamp --migrate`.
 
 `check` still accepts a stamp of interref 0.5 on a ref with a heading (the `whole` case in
 `checkRef`). This is temporary. To remove it, delete that case and the `whole-file-stamp` rule, which

@@ -264,8 +264,10 @@ command = ["python", "scripts/render.py"]
   object that gives the rendered text of each path: `{"docs/a.md": "# A\n..."}`.
 - The headings and the stamps of these files come from the rendered text. Thus a ref can point to
   a heading that a template makes, and a stamp goes stale when a value in its section changes.
-- If the command fails, or gives no text for a file, interref stops with exit code 2. It does not
-  use the text in the repo, because the stamps of that text are different.
+- If the command fails, or gives no text for a file that a check needs, interref stops with exit
+  code 2. It does not use the text in the repo, because the stamps of that text are different.
+- The command does not get a file that is binary or that interref cannot read, for example a
+  broken symlink or a file that a sparse checkout leaves out. Such a file has no stamp.
 - For a file of the rule that git ignores, interref runs the command again, for that file alone,
   when a ref to it needs its headings or its stamp.
 - The rendered text must be the same on each computer for the same repo: do not put a date, an
@@ -287,7 +289,9 @@ it in that repo:
   repo is your own: `interref check --trust`.
 
 The VS Code extension does not run the command: it finds the headings in the text of the repo
-file, and it does not check the stamps of rendered files.
+file, and it does not check the stamps of rendered files. A template can make more headings, so the
+extension also accepts a ref to a heading of a rendered file that the text of the repo file does
+not have. `interref check` checks these refs.
 
 ## CLI
 
@@ -493,7 +497,8 @@ for example after `git add`. Headings come from the editor text, so they include
 ## Limitations
 
 - Only heading fragments work. Line fragments (`#L42`) and anchors (`#^name`) are not supported yet.
-- The extension does not run a `render` command, so it does not check the stamps of rendered files.
+- The extension does not run a `render` command, so it does not check the stamps of rendered files,
+  or a heading of a rendered file that the text in the repo does not have.
 - The graph preview does not update by itself. Run the command again after you change refs.
 - The extension has no backlinks panel, and it does not update refs when you rename a file.
 

@@ -36,6 +36,8 @@ export class RenderError extends Error {}
 /**
  * Runs the command of a `render` rule for `files` (repo paths) and gives the text of each one.
  * The command gets the paths on stdin as a JSON array, and prints one JSON object: path to text.
+ * A file that the command gives no text for is not in the result: `Repo` reports it when that
+ * file is necessary, so that it does not stop the checks of the other files.
  */
 export type Renderer = (root: string, rule: RenderRule, files: readonly string[]) => ReadonlyMap<string, string>;
 
@@ -78,11 +80,13 @@ export const renderWithCommand: Renderer = (root, rule, files) => {
   } catch {
     throw new RenderError(`render command ${name} did not print JSON`);
   }
+  if (typeof output !== "object" || output === null || Array.isArray(output)) {
+    throw new RenderError(`render command ${name} did not print a JSON object`);
+  }
   const texts = new Map<string, string>();
   for (const file of files) {
-    const text: unknown = typeof output === "object" && output !== null ? Reflect.get(output, file) : undefined;
-    if (typeof text !== "string") throw new RenderError(`render command ${name} gave no text for ${file}`);
-    texts.set(file, text);
+    const text: unknown = Object.hasOwn(output, file) ? Reflect.get(output, file) : undefined;
+    if (typeof text === "string") texts.set(file, text);
   }
   return texts;
 };
@@ -138,8 +142,10 @@ export class Repo {
    * @param root absolute path of the repo top level
    * @param tracked paths in the git index
    * @param untracked untracked paths that are not ignored
-   * @param renderer runs the `render` commands of the config. With `null`, no command runs, and the
-   *   stamps of the files that the config renders are not known (see `stampKnown`).
+   * @param renderer runs the `render` commands of the config. With `null`, the default, no command
+   *   runs, and the stamps of the files that the config renders are not known (see `stampKnown`).
+   *   The commands are programs that the repo names, so a caller must ask for them to run: pass
+   *   `renderWithCommand`, or a renderer that first checks that the user trusts the command.
    */
   constructor(
     readonly root: string,
@@ -147,7 +153,7 @@ export class Repo {
     untracked: readonly string[],
     private readonly readText: TextReader = readTextFromDisk,
     readonly config: Config = DEFAULT_CONFIG,
-    private readonly renderer: Renderer | null = renderWithCommand,
+    private readonly renderer: Renderer | null = null,
   ) {
     this.excluded = excluder(config);
     this.yamlValues = config.yamlValues.map(globToRegExp);
@@ -183,12 +189,12 @@ export class Repo {
   /**
    * Lists the files of the repo that contains `path`, with `git ls-files`, and reads the config file.
    * Throws `ConfigError` when the config file is malformed, or when there is more than one.
-   * `renderer` is as in the constructor: pass `null` to run no command of the config.
+   * `renderer` is as in the constructor: without one, no command of the config runs.
    */
   static async open(
     path: string,
     readText: TextReader = readTextFromDisk,
-    renderer: Renderer | null = renderWithCommand,
+    renderer: Renderer | null = null,
   ): Promise<Repo> {
     const root = await findRepoRoot(path);
     const [tracked, deleted, untracked] = await Promise.all([
@@ -310,6 +316,8 @@ export class Repo {
   /**
    * Whether the stamps of `path` can be calculated. They cannot for a rendered file when this
    * snapshot runs no render command, as in the editor: `check` then accepts each stamp of the file.
+   * The headings are then those of the text in the repo, and the rendered text can have more, so
+   * `check` also accepts a heading that is not there.
    */
   stampKnown(path: string): boolean {
     return this.renderer !== null || !this.isRendered(path);
@@ -323,26 +331,29 @@ export class Repo {
    * The text that headings and stamps come from. For a rendered file, it is the text that the
    * command of its rule gives. The command runs once, for all the files of the rule, the first time
    * that one of them is necessary. A file that git ignores is not in that run: the command runs
-   * for it alone when it is necessary. Throws `RenderError` when the command fails: the text in the
-   * repo is not a substitute, because its stamps are different.
+   * for it alone when it is necessary. A file that is binary or cannot be read (a broken symlink, a
+   * submodule, a file that a sparse checkout leaves out) has no text to render, as it has no stamp:
+   * the command does not get it. Throws `RenderError` when the command fails, or gives no text for
+   * `path`: the text in the repo is not a substitute, because its stamps are different.
    */
   private stampText(path: string): string | undefined {
     const rule = this.renderRule(path);
     if (rule === undefined || this.renderer === null) return this.text(path);
+    if (this.text(path) === undefined) return undefined;
     let texts = this.renderedTexts.get(rule);
     if (texts === undefined) {
-      const files = [...this.fileSet].filter((file) => this.renderRule(file) === rule);
+      const files = [...this.fileSet].filter((file) => this.renderRule(file) === rule && this.text(file) !== undefined);
       // Not with no files: a command can refuse an empty list.
       texts = new Map(files.length === 0 ? [] : this.renderer(this.root, rule, files.sort()));
       this.renderedTexts.set(rule, texts);
     }
     if (!texts.has(path) && !this.fileSet.has(path)) {
-      // A file that is binary or cannot be read has no text to render, as it has no stamp.
-      if (this.text(path) === undefined) return undefined;
-      const text = this.renderer(this.root, rule, [path]).get(path);
-      if (text !== undefined) texts.set(path, text);
+      const alone = this.renderer(this.root, rule, [path]).get(path);
+      if (alone !== undefined) texts.set(path, alone);
     }
-    return texts.get(path);
+    const text = texts.get(path);
+    if (text === undefined) throw new RenderError(`render command ${shownCommand(rule.command)} gave no text for ${path}`);
+    return text;
   }
 
   /** The headings of the text that stamps cover, with the lines of that text. */
@@ -426,6 +437,15 @@ export class Repo {
   private linesOf(path: string, text: string): string[] {
     const read = (ref: RefMatch): RefMatch => literalPath(this, path, ref);
     return stampLines(path, text, this.config.protocols, this.readsYamlValues(path), read);
+  }
+
+  /**
+   * A snapshot of the same files that runs no render command (see `stampKnown`). It shares no
+   * cached headings or stamps with this one.
+   */
+  withoutRenderer(): Repo {
+    const untracked = [...this.fileSet].filter((file) => !this.trackedSet.has(file));
+    return new Repo(this.root, [...this.trackedSet], untracked, this.readText, this.config, null);
   }
 
   /**

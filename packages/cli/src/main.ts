@@ -313,7 +313,15 @@ function commandCheck(repo: Repo, values: Values, positionals: readonly string[]
   // around it, or to its whole file: each one may need the change.
   const changed = (record: RefRecord): ResolvedTarget | undefined =>
     record.rule === "stale-stamp" ? record.target : undefined;
-  const all = roots !== undefined && problems.some((record) => changed(record) !== undefined) ? scanRepo(repo).records : scan.records;
+  // The refs outside the paths are only listed. That needs no rendered text, so their scan runs no
+  // render command: a command that fails or is not trusted does not stop a check that did not need it.
+  const outside = roots !== undefined && problems.some((record) => changed(record) !== undefined);
+  const inRoots = under(roots);
+  const all = outside
+    ? [...scan.records, ...scanRepo(repo.withoutRenderer(), (path) => !inRoots(path)).records].sort((a, b) =>
+        a.source.path < b.source.path ? -1 : a.source.path > b.source.path ? 1 : 0,
+      )
+    : scan.records;
   const lines = (target: ResolvedTarget): { first: number; last: number } | undefined =>
     repo.section(target.path, target.fragment?.slug);
   const refsTo = (section: ResolvedTarget): RefRecord[] => {
