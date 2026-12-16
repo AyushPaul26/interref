@@ -16,12 +16,20 @@ import { RenderError, renderWithCommand, shownCommand, type Renderer, type Rende
  * strings. An `XDG_CONFIG_HOME` that is empty or relative does not count, as the XDG specification
  * says, and neither does such a home directory (an empty `HOME`): the file would then be in the
  * working directory, where a repo could supply it and trust itself. Undefined when neither is an
- * absolute path: then no command is trusted, and no answer is kept.
+ * absolute path, or when the system gives no home directory: then no file gives trust, and an
+ * answer is kept only for the run (see `trustingRenderer`). `home` is called only when
+ * `XDG_CONFIG_HOME` does not give the directory.
  */
-export function trustFile(env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string | undefined {
+export function trustFile(env: NodeJS.ProcessEnv = process.env, home: () => string = homedir): string | undefined {
   const xdg = env.XDG_CONFIG_HOME;
-  const base = xdg !== undefined && isAbsolute(xdg) ? xdg : isAbsolute(home) ? join(home, ".config") : undefined;
-  return base === undefined ? undefined : join(base, "interref", "trusted.json");
+  if (xdg !== undefined && isAbsolute(xdg)) return join(xdg, "interref", "trusted.json");
+  try {
+    const directory = home();
+    return isAbsolute(directory) ? join(directory, ".config", "interref", "trusted.json") : undefined;
+  } catch {
+    // A user with no entry in the password database, and no HOME, has no home directory.
+    return undefined;
+  }
 }
 
 const sameCommand = (a: unknown, b: readonly string[]): boolean =>
@@ -104,6 +112,8 @@ export function askInTerminal(root: string, rule: RenderRule): boolean | undefin
 /**
  * A renderer that runs a command only when it is trusted: with `trust` (the `--trust` option),
  * from an earlier answer, or from the answer that `ask` gets now. It throws `RenderError` otherwise.
+ * It also keeps each "yes" itself, so that it asks one time in a run when the trust file cannot
+ * keep the answer.
  */
 export function trustingRenderer(options: {
   readonly trust: boolean;
@@ -113,8 +123,10 @@ export function trustingRenderer(options: {
   readonly run?: Renderer;
 }): Renderer {
   const { trust, name = "interref", env = process.env, ask = askInTerminal, run = renderWithCommand } = options;
+  const answered: { root: string; command: readonly string[] }[] = [];
   return (root, rule, files) => {
-    if (!trust && !isTrusted(root, rule.command, env)) {
+    const before = answered.some((yes) => yes.root === root && sameCommand(yes.command, rule.command));
+    if (!trust && !before && !isTrusted(root, rule.command, env)) {
       const command = shownCommand(rule.command);
       const answer = ask(root, rule);
       if (answer === undefined) {
@@ -124,6 +136,7 @@ export function trustingRenderer(options: {
         );
       }
       if (!answer) throw new RenderError(`the render command ${command} did not run, because you did not trust it`);
+      answered.push({ root, command: rule.command });
       rememberTrust(root, rule.command, env);
     }
     return run(root, rule, files);

@@ -93,9 +93,12 @@ export function similarSlugs(slug: string, slugs: readonly string[]): string[] {
   return [...new Set([...spelled, ...prefixed])].slice(0, MAX_SUGGESTIONS);
 }
 
-/** The slugs of the headings that a ref can name: those that are not in a block quote or a list item. */
+/**
+ * The slugs of the headings that a ref can name: those that are not in a block quote or a list
+ * item, and whose slug is not empty (a heading with only an emoji has an empty slug).
+ */
 export function topLevelSlugs(headings: readonly Heading[]): string[] {
-  return headings.filter((heading) => !heading.nested).map((heading) => heading.slug);
+  return headings.filter((heading) => !heading.nested && heading.slug !== "").map((heading) => heading.slug);
 }
 
 /** Why a ref cannot name a heading that is in a block quote or a list item. */

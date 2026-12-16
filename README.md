@@ -279,7 +279,7 @@ it in that repo:
 - In a terminal, interref shows the command and asks before it runs it. It keeps the answer "yes"
   in `~/.config/interref/trusted.json` (or in `$XDG_CONFIG_HOME/interref/`, if that is an absolute
   path), by repo root and command. With no such directory, for example with an empty `HOME`, it
-  keeps no answer and trusts no command. It asks again when the command in the config changes. It shows
+  keeps the answer only for that run. It asks again when the command in the config changes. It shows
   an argument that has spaces or special characters in quotes, with escapes.
 - Without a terminal, for example in CI or in a git hook, interref cannot ask. If you did not
   trust the command before, it stops with exit code 2.

@@ -311,6 +311,10 @@ describe("a heading in a block quote or a list item", () => {
     // The heading around it has an empty slug, so a ref cannot name it either.
     assert.deepEqual(only("iref:/docs/emoji.md#note").suggestions, ["iref:/docs/emoji.md"]);
     assert.deepEqual(checkText(repo, "docs/emoji.md", "<!-- iref:#note -->")[0]?.suggestions, []);
+    // Such a heading is not a suggestion for a heading that the file does not have.
+    const missing = checkText(repo, "docs/emoji.md", "<!-- iref:#x -->")[0];
+    assert.equal(missing?.message, "no heading #x in docs/emoji.md");
+    assert.deepEqual(missing?.suggestions, []);
   });
 
   it("takes its slug as on GitHub, and is not a suggestion for another slug", () => {

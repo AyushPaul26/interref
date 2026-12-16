@@ -55,9 +55,31 @@ describe("trust in render commands", () => {
     assert.equal(trustFile({ XDG_CONFIG_HOME: "config" }), inHome);
     assert.equal(trustFile({}), inHome);
     // Neither does a home directory that is empty or relative: then there is no file, and no trust.
-    assert.equal(trustFile({}, ""), undefined);
-    assert.equal(trustFile({ XDG_CONFIG_HOME: "config" }, "home"), undefined);
-    assert.equal(trustFile({ XDG_CONFIG_HOME: home }, ""), join(home, "interref", "trusted.json"));
+    assert.equal(trustFile({}, () => ""), undefined);
+    assert.equal(trustFile({ XDG_CONFIG_HOME: "config" }, () => "home"), undefined);
+    // The system can have no home directory. It is not necessary with an absolute XDG_CONFIG_HOME.
+    const none = (): string => {
+      throw new Error("uv_os_homedir returned ENOENT");
+    };
+    assert.equal(trustFile({}, none), undefined);
+    assert.equal(trustFile({ XDG_CONFIG_HOME: home }, none), join(home, "interref", "trusted.json"));
+  });
+
+  it("asks one time in a run when the trust file cannot keep the answer", () => {
+    // A file is where the directory of the trust file must be, so the answer cannot be written.
+    writeFileSync(join(home, "blocked"), "");
+    const blocked = { XDG_CONFIG_HOME: join(home, "blocked") };
+    let asked = 0;
+    const renderer = trustingRenderer({ trust: false, env: blocked, run, ask: () => (asked++, true) });
+    renderer("/repo/e", rule, ["docs/a.md"]);
+    renderer("/repo/e", rule, ["docs/a.md"]);
+    assert.equal(isTrusted("/repo/e", rule.command, blocked), false);
+    assert.equal(asked, 1);
+    // Another command, another repo and another run are asked about.
+    renderer("/repo/e", { ...rule, command: ["python", "other.py"] }, ["docs/a.md"]);
+    renderer("/repo/f", rule, ["docs/a.md"]);
+    trustingRenderer({ trust: false, env: blocked, run, ask: () => (asked++, true) })("/repo/e", rule, ["docs/a.md"]);
+    assert.equal(asked, 4);
   });
 
   it("shows a command with the limits of its arguments, and without characters that change the terminal", () => {
