@@ -62,7 +62,12 @@ export const renderWithCommand: Renderer = (root, rule, files) => {
   const [program = "", ...args] = rule.command;
   const name = shownCommand(rule.command);
   const result = spawnSync(program, args, { cwd: root, input: JSON.stringify(files), encoding: "utf8", maxBuffer: 1024 * 1024 * 1024 });
-  if (result.error !== undefined) throw new RenderError(`render command ${name} did not run: ${result.error.message}`);
+  if (result.error !== undefined) {
+    // Not the message of the error: it has the name of the program as the config gives it.
+    const code: unknown = Reflect.get(result.error, "code");
+    const reason = code === "ENOENT" ? "no such program" : typeof code === "string" && /^\w+$/u.test(code) ? code : "the program did not start";
+    throw new RenderError(`render command ${name} did not run: ${reason}`);
+  }
   if (result.status !== 0) {
     const reason = result.stderr.trim().split("\n").slice(-5).join("\n");
     throw new RenderError(`render command ${name} failed with ${result.signal ?? `exit code ${result.status}`}${reason === "" ? "" : `:\n${reason}`}`);
@@ -327,7 +332,8 @@ export class Repo {
     let texts = this.renderedTexts.get(rule);
     if (texts === undefined) {
       const files = [...this.fileSet].filter((file) => this.renderRule(file) === rule);
-      texts = new Map(this.renderer(this.root, rule, files.sort()));
+      // Not with no files: a command can refuse an empty list.
+      texts = new Map(files.length === 0 ? [] : this.renderer(this.root, rule, files.sort()));
       this.renderedTexts.set(rule, texts);
     }
     if (!texts.has(path) && !this.fileSet.has(path)) {

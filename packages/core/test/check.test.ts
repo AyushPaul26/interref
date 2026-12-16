@@ -283,6 +283,7 @@ describe("a heading in a block quote or a list item", () => {
     fixture = makeRepo({
       "docs/spec.md": "# Spec\n\n## B\n\nText.\n\n> # Quoted\n> q\n\n- ## Quoted\n\n## C\n\nMore.\n\n## Quoted\n",
       "docs/top.md": "> # Only\n",
+      "docs/emoji.md": "# Parent\n\n## \u{1f600}\n\n> # Note\n",
       "src/a.ts": "x\n",
     });
     repo = await Repo.open(fixture.root);
@@ -307,6 +308,9 @@ describe("a heading in a block quote or a list item", () => {
     }
     // No section is around it: the fix is the file.
     assert.deepEqual(only("iref:/docs/top.md#only").suggestions, ["iref:/docs/top.md"]);
+    // The heading around it has an empty slug, so a ref cannot name it either.
+    assert.deepEqual(only("iref:/docs/emoji.md#note").suggestions, ["iref:/docs/emoji.md"]);
+    assert.deepEqual(checkText(repo, "docs/emoji.md", "<!-- iref:#note -->")[0]?.suggestions, []);
   });
 
   it("takes its slug as on GitHub, and is not a suggestion for another slug", () => {

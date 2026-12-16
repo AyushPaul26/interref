@@ -4,7 +4,7 @@ import { symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { extractHeadings } from "../src/markdown.js";
-import { RenderError, Repo, type Renderer } from "../src/repo.js";
+import { RenderError, renderWithCommand, Repo, type Renderer } from "../src/repo.js";
 import { DEFAULT_CONFIG } from "../src/config.js";
 import { checkText } from "../src/check.js";
 import { stampLines, stampOf } from "../src/stamp.js";
@@ -255,5 +255,22 @@ describe("stamps of rendered files", () => {
     assert.ok(repo.headings("docs/ignored.md").some((heading) => heading.slug === "table"));
     assert.equal(checkText(repo, "src/a.ts", "// iref:/docs/ignored.md#table")[0]?.rule, "target-ignored");
     assert.deepEqual(runs, [["docs/limits.md"], ["docs/ignored.md"]]);
+    // A rule with only such files: the command does not run with an empty list.
+    const alone: (readonly string[])[] = [];
+    const only = new Repo(fixture.root, ["docs/limits.md", "src/a.ts"], [], undefined, {
+      ...DEFAULT_CONFIG,
+      render: [{ files: ["docs/ignored.md"], command: ["render"] }],
+    }, (root, rule, files) => {
+      alone.push(files);
+      return render(15)(root, rule, files);
+    });
+    assert.ok(only.stamp("docs/ignored.md", "table"));
+    assert.deepEqual(alone, [["docs/ignored.md"]]);
+  });
+
+  it("does not show the raw name of a program that does not start", () => {
+    const rule = { files: ["docs/**"], command: ["no-such-program\u001b[2Kx"] };
+    assert.throws(() => renderWithCommand(fixture.root, rule, []), (error: unknown) =>
+      error instanceof RenderError && error.message === 'render command "no-such-program\\u001b[2Kx" did not run: no such program');
   });
 });

@@ -14,18 +14,22 @@ import { RenderError, renderWithCommand, shownCommand, type Renderer, type Rende
 /**
  * The file with the trusted commands: an object from a repo root to the commands, each an array of
  * strings. An `XDG_CONFIG_HOME` that is empty or relative does not count, as the XDG specification
- * says: the file would then be in the working directory, where a repo could supply it and trust itself.
+ * says, and neither does such a home directory (an empty `HOME`): the file would then be in the
+ * working directory, where a repo could supply it and trust itself. Undefined when neither is an
+ * absolute path: then no command is trusted, and no answer is kept.
  */
-export function trustFile(env: NodeJS.ProcessEnv = process.env): string {
+export function trustFile(env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string | undefined {
   const xdg = env.XDG_CONFIG_HOME;
-  return join(xdg !== undefined && isAbsolute(xdg) ? xdg : join(homedir(), ".config"), "interref", "trusted.json");
+  const base = xdg !== undefined && isAbsolute(xdg) ? xdg : isAbsolute(home) ? join(home, ".config") : undefined;
+  return base === undefined ? undefined : join(base, "interref", "trusted.json");
 }
 
 const sameCommand = (a: unknown, b: readonly string[]): boolean =>
   Array.isArray(a) && a.length === b.length && a.every((part, i) => part === b[i]);
 
-function readTrusted(file: string): Record<string, unknown[]> {
+function readTrusted(file: string | undefined): Record<string, unknown[]> {
   const trusted: Record<string, unknown[]> = {};
+  if (file === undefined) return trusted;
   try {
     const value: unknown = JSON.parse(readFileSync(file, "utf8"));
     if (typeof value !== "object" || value === null) return trusted;
@@ -44,6 +48,7 @@ export function isTrusted(root: string, command: readonly string[], env: NodeJS.
 /** Records that the user trusts `command` in the repo at `root`. Returns false when the file cannot be written. */
 export function rememberTrust(root: string, command: readonly string[], env: NodeJS.ProcessEnv = process.env): boolean {
   const file = trustFile(env);
+  if (file === undefined) return false;
   const trusted = readTrusted(file);
   trusted[root] = [...(trusted[root] ?? []).filter((each) => !sameCommand(each, command)), [...command]];
   try {

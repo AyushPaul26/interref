@@ -196,7 +196,8 @@ export function checkRef(repo: Repo, source: string, written: RefMatch, lines: L
       return problem(
         "missing-anchor",
         nestedHeadingMessage(slug, path),
-        around === undefined ? withoutFragment : [rewrite(path, "file", around.slug)],
+        // A heading can have an empty slug (its text is only an emoji), and a ref cannot name it either.
+        around === undefined || around.slug === "" ? withoutFragment : [rewrite(path, "file", around.slug)],
         target,
       );
     }

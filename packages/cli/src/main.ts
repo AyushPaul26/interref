@@ -356,16 +356,14 @@ function commandCheck(repo: Repo, values: Values, positionals: readonly string[]
 
 /**
  * The target of `stamp --to`: a file, and the slug of one of its headings after `#`. A `#` can also
- * be part of a file name: the heading starts at the first `#` that has a file of the repo before it.
+ * be part of a file name. So an argument that is a path of the repo is that path. If it is not, the
+ * heading starts at the last `#`, because a slug has no `#`.
  */
 function stampTarget(repo: Repo, argument: string): { path: string; slug?: string } {
-  let hash = -1;
-  let path: string | undefined;
-  do {
-    hash = argument.indexOf("#", hash + 1);
-    path = hash < 0 ? undefined : repo.relative(resolve(argument.slice(0, hash)));
-  } while (hash >= 0 && (path === undefined || repo.kind(path) !== "file"));
-  if (path === undefined) return { path: repoPath(repo, argument) };
+  const hash = argument.lastIndexOf("#");
+  const whole = repo.relative(resolve(argument));
+  const path = hash < 0 || (whole !== undefined && repo.kind(whole) !== undefined) ? undefined : repo.relative(resolve(argument.slice(0, hash)));
+  if (path === undefined || repo.kind(path) !== "file") return { path: repoPath(repo, argument) };
   const fragment = parseFragment(argument.slice(hash + 1));
   if (!fragment.ok) throw new UsageError(`--to ${argument}: ${fragment.problem.message}`);
   const { slug } = fragment.value;

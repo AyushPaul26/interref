@@ -452,6 +452,13 @@ describe("rendered files and the stamps of interref 0.5", () => {
     assert.match(untrusted.stderr, /^interref: the config file names a command that renders files, and you did not yet trust it in this repo:\n {2}.*render\.cjs\nRun interref check in a terminal to confirm it one time, or pass --trust/u);
     assert.equal(run("check", "src/a.py", "--trust").code, 1);
     assert.equal(run("check", "docs/plain.md").code, 0);
+    // With no home directory and no XDG_CONFIG_HOME, a trust file in the repo itself does not count.
+    write(".config/interref/trusted.json", JSON.stringify({ [repo]: [[process.execPath, "render.cjs"]] }));
+    write("interref/trusted.json", JSON.stringify({ [repo]: [[process.execPath, "render.cjs"]] }));
+    const env = { ...process.env, HOME: "", USERPROFILE: "", XDG_CONFIG_HOME: "" };
+    assert.equal(spawnSync(process.execPath, [CLI, "check", "src/a.py"], { cwd: repo, encoding: "utf8", env }).status, 2);
+    rmSync(join(repo, ".config"), { recursive: true });
+    rmSync(join(repo, "interref"), { recursive: true });
     // The answer "yes" is kept by repo and command. Another command is not trusted.
     mkdirSync(join(config, "interref"), { recursive: true });
     writeFileSync(join(config, "interref", "trusted.json"), JSON.stringify({ [repo]: [[process.execPath, "other.cjs"]] }));
@@ -533,6 +540,8 @@ describe("stamp with the rule whole-file-stamp set to error, and --to with a # i
     write("interref.toml", '[rules]\nwhole-file-stamp = "error"\n');
     write("docs/plain.md", plain);
     write("docs/C#.md", "# C sharp\n\n## Types\n\nText.\n");
+    // A file whose name is the start of that name: `docs/C#.md` is still the file, not a heading of this one.
+    write("docs/C", "text\n");
     write("src/a.py", `# sync:/docs/plain.md#part@${old}\n`);
     write("src/b.py", "# sync:/docs/C%23.md@00000000\n# sync:/docs/C%23.md#types@00000000\n");
     execFileSync("git", ["init", "-q"], { cwd: repo });

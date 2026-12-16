@@ -26,8 +26,8 @@ describe("trust in render commands", () => {
     assert.equal(isTrusted("/repo/a", rule.command, env), true);
     assert.equal(isTrusted("/repo/b", rule.command, env), false);
     assert.equal(isTrusted("/repo/a", ["python", "other.py"], env), false);
-    assert.deepEqual(JSON.parse(readFileSync(trustFile(env), "utf8")), { "/repo/a": [["python", "render.py"]] });
-    writeFileSync(trustFile(env), "not json");
+    assert.deepEqual(JSON.parse(readFileSync(trustFile(env) ?? "", "utf8")), { "/repo/a": [["python", "render.py"]] });
+    writeFileSync(trustFile(env) ?? "", "not json");
     assert.equal(isTrusted("/repo/a", rule.command, env), false);
   });
 
@@ -54,6 +54,10 @@ describe("trust in render commands", () => {
     assert.equal(trustFile({ XDG_CONFIG_HOME: "." }), inHome);
     assert.equal(trustFile({ XDG_CONFIG_HOME: "config" }), inHome);
     assert.equal(trustFile({}), inHome);
+    // Neither does a home directory that is empty or relative: then there is no file, and no trust.
+    assert.equal(trustFile({}, ""), undefined);
+    assert.equal(trustFile({ XDG_CONFIG_HOME: "config" }, "home"), undefined);
+    assert.equal(trustFile({ XDG_CONFIG_HOME: home }, ""), join(home, "interref", "trusted.json"));
   });
 
   it("shows a command with the limits of its arguments, and without characters that change the terminal", () => {
