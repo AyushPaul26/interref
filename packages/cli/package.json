@@ -24,7 +24,6 @@
   },
   "files": [
     "dist/interref.mjs",
-    "dist/satteri/*.wasm",
     "THIRD-PARTY-NOTICES"
   ],
   "publishConfig": {

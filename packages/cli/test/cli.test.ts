@@ -63,12 +63,11 @@ describe("interref check", () => {
 });
 
 describe("the Markdown parser of the bundle", () => {
-  // A copy of the bundle with no node_modules cannot find the `satteri` package, which has the native binary.
-  const alone = (parser: boolean, ...args: string[]): ReturnType<typeof refs> => {
+  // A copy of the bundle with no node_modules cannot find the `satteri` package, which has the parser.
+  const alone = (...args: string[]): ReturnType<typeof refs> => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "refs-alone-")));
     try {
       cpSync(CLI, join(dir, "interref.mjs"));
-      if (parser) cpSync(join(dirname(CLI), "satteri"), join(dir, "satteri"), { recursive: true });
       const result = spawnSync(process.execPath, [join(dir, "interref.mjs"), ...args], { cwd: root, encoding: "utf8" });
       return { code: result.status, stdout: result.stdout, stderr: result.stderr };
     } finally {
@@ -76,16 +75,16 @@ describe("the Markdown parser of the bundle", () => {
     }
   };
 
-  it("is the WebAssembly build when there is no native binary, with the same result and no warning", () => {
-    assert.deepEqual(alone(true, "check"), refs("check"));
-    assert.equal(alone(true, "check").stderr, "");
+  it("loads only for a command that reads Markdown", () => {
+    assert.deepEqual(alone("--version"), refs("--version"));
+    assert.deepEqual(alone("check", "docs"), refs("check", "docs"));
   });
 
-  it("loads only for a command that reads Markdown", () => {
-    assert.deepEqual(alone(false, "--version"), refs("--version"));
-    const check = alone(false, "check");
-    assert.notEqual(check.code, 0);
-    assert.match(check.stderr, /interref has no Markdown parser for /u);
+  it("tells how to get the WebAssembly build when there is no native binary", () => {
+    const { code, stdout, stderr } = alone("check");
+    assert.equal(code, 2);
+    assert.equal(stdout, "");
+    assert.match(stderr, /^interref: no Markdown parser for \S+\. .*\n.*\n {2}npm install --global --cpu=wasm32 @normal-computing\/interref\n$/u);
   });
 });
 

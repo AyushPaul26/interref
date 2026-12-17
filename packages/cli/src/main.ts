@@ -568,6 +568,10 @@ main(process.argv.slice(2)).then(
       console.error(`${NAME}: ${error.message}`);
       if (error instanceof UsageError) console.error(`Run ${NAME} --help for usage.`);
       process.exitCode = 2;
+    } else if (error instanceof Error && "code" in error && error.code === "INTERREF_NO_PARSER") {
+      // From the loader of the Markdown parser in the bundle (scripts/satteri.mjs).
+      console.error(`${NAME}: ${error.message}`);
+      process.exitCode = 2;
     } else {
       console.error(error);
       process.exitCode = 2;

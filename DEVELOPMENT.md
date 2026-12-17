@@ -80,29 +80,27 @@ is exact, in the `catalog` of `pnpm-workspace.yaml`. Before you change the versi
 level, text, slug, line and `nested` of each heading, old and new, on a large set of Markdown files.
 
 Sätteri has one npm package with a native binary for each platform, and a WebAssembly build of the
-same parser. The two bundles hold the JavaScript of Sätteri, with our own loader in place of its
-napi-rs loader (the esbuild plugin in `scripts/satteri.mjs`). The loader gets the parser at the
-first call, so a command that reads no Markdown needs no parser. It tries the native binary first.
-If there is none (a platform without a binary such as linux-armhf, or `npm install
---omit=optional`), it uses the WebAssembly build, which gives the same headings. The two tools get
-the native binary in different ways:
+same parser, which gives the same headings on all platforms. The two bundles hold the JavaScript of
+Sätteri, with our own loader in place of its napi-rs loader (the esbuild plugin in
+`scripts/satteri.mjs`). The loader gets the parser at the first call, so a command that reads no
+Markdown needs no parser. The two tools use different builds:
 
-- The CLI has `satteri` as a dependency of the npm package, so npm installs only the binary of the
-  platform. The loader finds the binary through that package.
-- The extension holds the binaries of all the platforms that VS Code and Sätteri both have, in
-  `dist/satteri/`. `scripts/satteri.mjs` has the list. `pnpm build` copies only the binary that
-  pnpm installed for your machine, which is sufficient to debug the extension. `pnpm package` runs
-  `node scripts/satteri.mjs`, which gets the other binaries with `npm pack` and compares each one
-  with its integrity hash in `pnpm-lock.yaml`.
+- The CLI uses the native binary. `satteri` is a dependency of the npm package, so npm installs
+  only the binary of the platform, and the loader finds it through that package. If there is none
+  (a platform without a binary such as linux-arm, or `npm install --omit=optional`), a command that
+  reads Markdown stops with a message that tells how to get the WebAssembly build: `npm install
+  --cpu=wasm32` makes npm install the package of the build, and the loader uses it.
+- The extension uses only the WebAssembly build, so that one small `.vsix` is for all platforms. The
+  `.wasm` file (3.2 MB) is in `dist/satteri/`, and its JavaScript is in the bundle. pnpm installs
+  the package of the build because `supportedArchitectures` in `pnpm-workspace.yaml` has `wasm32`.
 
-The two tools hold the WebAssembly build in `dist/satteri/` (a .wasm file of 3.2 MB) and its
-JavaScript in the bundle. pnpm installs the package of the build because `supportedArchitectures`
-in `pnpm-workspace.yaml` has `wasm32`. To use the build on your machine, run a copy of
-`packages/cli/dist/` from a directory that has no `node_modules` above it, as the test "the
-Markdown parser of the bundle" in `packages/cli/test/cli.test.ts` does.
+The WebAssembly build takes 1.3 to 2.4 times as long as the native binary (more for many small
+files), and it starts in about 20 ms. It frees its memory only when the event loop turns: about
+550 MB of Markdown in one synchronous loop fills its 4 GB of memory. The tools parse only the files
+that a ref with a heading points to, so this limit is far away.
 
-esbuild bundles Sätteri and the packages that its WebAssembly build uses, so their licenses are in
-`THIRD-PARTY-NOTICES`.
+esbuild bundles Sätteri, and in the extension also the packages that its WebAssembly build uses, so
+their licenses are in `THIRD-PARTY-NOTICES`.
 
 A stamp hashes lines of the text, not parser output: the headings give only the first and the last
 line of a section (`sectionLines` in `stamp.ts`). So a new parser version changes a stamp only if

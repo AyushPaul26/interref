@@ -2,12 +2,11 @@
 // The bundle also holds the version and the agent guide (skills/iref/SKILL.md) for --guide.
 // The JavaScript of the Markdown parser Sätteri is in the bundle, with our own loader (see
 // scripts/satteri.mjs). The native binary is not: `satteri` is a dependency of the npm package, so
-// that npm installs only the binary of the platform. dist/satteri/ holds the WebAssembly build, which
-// the loader uses when there is no native binary.
+// that npm installs only the binary of the platform.
 /// <reference types="node" />
 import { readFileSync } from "node:fs";
 import { build } from "esbuild";
-import { copyParser, satteriLoader } from "../../scripts/satteri.mjs";
+import { satteriLoader } from "../../scripts/satteri.mjs";
 import manifest from "./package.json" with { type: "json" };
 
 // The guide's frontmatter gets the CLI version, so an agent can compare a saved skill with `iref --version`.
@@ -32,11 +31,7 @@ await build({
     INTERREF_GUIDE: JSON.stringify(guide),
   },
   // The yaml package that core uses is CommonJS, and it requires Node modules such as `process`.
-  // An ES module has no `require`, so the bundle makes one. It also has no `__dirname`, which the
-  // loader of the WebAssembly build of Sätteri uses to find dist/satteri/.
-  banner: {
-    js: 'import { createRequire } from "node:module";\nconst require = createRequire(import.meta.url);\nconst __dirname = import.meta.dirname;',
-  },
+  // An ES module has no `require`, so the bundle makes one.
+  banner: { js: 'import { createRequire } from "node:module";\nconst require = createRequire(import.meta.url);' },
   logLevel: "warning",
 });
-copyParser(import.meta.dirname, { native: false });
