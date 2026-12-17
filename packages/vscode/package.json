@@ -107,7 +107,7 @@
   },
   "scripts": {
     "bundle": "node esbuild.mjs",
-    "package": "cp ../../LICENSE ../../THIRD-PARTY-NOTICES . && node satteri.mjs && vsce package --no-dependencies --out interref.vsix"
+    "package": "cp ../../LICENSE ../../THIRD-PARTY-NOTICES . && node ../../scripts/satteri.mjs && vsce package --no-dependencies --out interref.vsix"
   },
   "devDependencies": {
     "@interref/core": "workspace:*",

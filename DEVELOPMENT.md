@@ -79,19 +79,30 @@ Sätteri is before 1.0, and a minor version can change which headings it finds. 
 is exact, in the `catalog` of `pnpm-workspace.yaml`. Before you change the version, compare the
 level, text, slug, line and `nested` of each heading, old and new, on a large set of Markdown files.
 
-Sätteri has one npm package with a native binary for each platform. The two tools get it in
-different ways:
+Sätteri has one npm package with a native binary for each platform, and a WebAssembly build of the
+same parser. The two bundles hold the JavaScript of Sätteri, with our own loader in place of its
+napi-rs loader (the esbuild plugin in `scripts/satteri.mjs`). The loader gets the parser at the
+first call, so a command that reads no Markdown needs no parser. It tries the native binary first.
+If there is none (a platform without a binary such as linux-armhf, or `npm install
+--omit=optional`), it uses the WebAssembly build, which gives the same headings. The two tools get
+the native binary in different ways:
 
-- The CLI does not bundle Sätteri. It is a dependency of the npm package, so npm installs only the
-  binary of the platform.
+- The CLI has `satteri` as a dependency of the npm package, so npm installs only the binary of the
+  platform. The loader finds the binary through that package.
 - The extension holds the binaries of all the platforms that VS Code and Sätteri both have, in
-  `dist/satteri/`. `packages/vscode/satteri.mjs` has the list. Its esbuild plugin puts a small
-  loader in the bundle, in place of the napi-rs loader of Sätteri, that loads the binary from
-  there. `pnpm build` copies only the binary that pnpm installed for your machine, which is
-  sufficient to debug the extension. `pnpm package` runs `node satteri.mjs`, which gets the other
-  binaries with `npm pack` and compares each one with its integrity hash in `pnpm-lock.yaml`.
+  `dist/satteri/`. `scripts/satteri.mjs` has the list. `pnpm build` copies only the binary that
+  pnpm installed for your machine, which is sufficient to debug the extension. `pnpm package` runs
+  `node scripts/satteri.mjs`, which gets the other binaries with `npm pack` and compares each one
+  with its integrity hash in `pnpm-lock.yaml`.
 
-esbuild bundles Sätteri into the extension, so its license is in `THIRD-PARTY-NOTICES`.
+The two tools hold the WebAssembly build in `dist/satteri/` (a .wasm file of 3.2 MB) and its
+JavaScript in the bundle. pnpm installs the package of the build because `supportedArchitectures`
+in `pnpm-workspace.yaml` has `wasm32`. To use the build on your machine, run a copy of
+`packages/cli/dist/` from a directory that has no `node_modules` above it, as the test "the
+Markdown parser of the bundle" in `packages/cli/test/cli.test.ts` does.
+
+esbuild bundles Sätteri and the packages that its WebAssembly build uses, so their licenses are in
+`THIRD-PARTY-NOTICES`.
 
 A stamp hashes lines of the text, not parser output: the headings give only the first and the last
 line of a section (`sectionLines` in `stamp.ts`). So a new parser version changes a stamp only if

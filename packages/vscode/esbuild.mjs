@@ -1,7 +1,7 @@
 // Bundles the extension and @interref/core (from its TypeScript source) into one CommonJS file.
-// The native binaries of Sätteri go to dist/satteri/ (see satteri.mjs).
+// The native binaries and the WebAssembly build of Sätteri go to dist/satteri/ (see scripts/satteri.mjs).
 import { build } from "esbuild";
-import { copyInstalledBinaries, satteriLoader } from "./satteri.mjs";
+import { copyParser, satteriLoader } from "../../scripts/satteri.mjs";
 
 await build({
   entryPoints: ["src/extension.ts"],
@@ -12,8 +12,8 @@ await build({
   target: "node20",
   external: ["vscode"],
   conditions: ["source"],
-  plugins: [satteriLoader],
+  plugins: [satteriLoader("files")],
   sourcemap: true,
   logLevel: "warning",
 });
-copyInstalledBinaries();
+copyParser(import.meta.dirname, { native: true });

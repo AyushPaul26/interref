@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -59,6 +59,33 @@ describe("interref check", () => {
     assert.equal(json.length, 2);
     const sarif: unknown = JSON.parse(refs("check", "--format", "sarif").stdout);
     assert.ok(typeof sarif === "object" && sarif !== null && "version" in sarif && sarif.version === "2.1.0");
+  });
+});
+
+describe("the Markdown parser of the bundle", () => {
+  // A copy of the bundle with no node_modules cannot find the `satteri` package, which has the native binary.
+  const alone = (parser: boolean, ...args: string[]): ReturnType<typeof refs> => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "refs-alone-")));
+    try {
+      cpSync(CLI, join(dir, "interref.mjs"));
+      if (parser) cpSync(join(dirname(CLI), "satteri"), join(dir, "satteri"), { recursive: true });
+      const result = spawnSync(process.execPath, [join(dir, "interref.mjs"), ...args], { cwd: root, encoding: "utf8" });
+      return { code: result.status, stdout: result.stdout, stderr: result.stderr };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it("is the WebAssembly build when there is no native binary, with the same result and no warning", () => {
+    assert.deepEqual(alone(true, "check"), refs("check"));
+    assert.equal(alone(true, "check").stderr, "");
+  });
+
+  it("loads only for a command that reads Markdown", () => {
+    assert.deepEqual(alone(false, "--version"), refs("--version"));
+    const check = alone(false, "check");
+    assert.notEqual(check.code, 0);
+    assert.match(check.stderr, /interref has no Markdown parser for /u);
   });
 });
 

@@ -4,7 +4,7 @@
  * and a `---` line after a table is not a setext underline. The slug rules are those of GitHub.
  */
 
-import type { Heading as MdastHeading, Nodes as MdastNodes } from "mdast";
+import type { Blockquote, Heading as MdastHeading, ListItem, Nodes as MdastNodes } from "mdast";
 import { markdownToMdast } from "satteri";
 
 export interface Heading {
@@ -111,8 +111,16 @@ export function renderHeadingText(source: string): string {
 /** A YAML front matter: `---` on the first line, up to a line `---` or `...`. */
 const FRONT_MATTER = /^---\r?\n(?:[^\n]*\n)*?(?:---|\.\.\.)\r?(?=\n|$)/u;
 
-/** The blocks that hold other blocks. A heading in one of them is `nested`. */
-const CONTAINERS: ReadonlySet<string> = new Set(["blockquote", "list", "listItem"]);
+/** A block that holds other blocks, and that has marks or an indent at the start of each of its lines. */
+type Container = Blockquote | ListItem;
+
+/** A place on a line: the offset in the text, and the column, where a tab goes to the next multiple of 4. */
+interface Cursor {
+  at: number;
+  column: number;
+  /** The column where the content of the container starts. An indent of 4 or more from it is not a mark. */
+  base: number;
+}
 
 /** The parser options. The front matter is our own code, because GitHub does not take TOML front matter. */
 const PARSE_OPTIONS = { position: true, features: { frontmatter: false } } as const;
@@ -134,35 +142,112 @@ export function extractHeadings(markdown: string): Heading[] {
     }
     return line;
   };
-  const add = (heading: MdastHeading, nested: boolean): void => {
+  // Moves the cursor to the first character that is not a space or a tab, but not to an offset after `limit`.
+  const pastSpace = (cursor: Cursor, limit = Infinity): Cursor => {
+    for (; cursor.at < limit; cursor.at++) {
+      const ch = text.charAt(cursor.at);
+      if (ch === " ") cursor.column++;
+      else if (ch === "\t") cursor.column += 4 - (cursor.column % 4);
+      else break;
+    }
+    return cursor;
+  };
+  const lineStartOf = (offset: number): number => {
+    // (Not `lastIndexOf`: in a file with no `\r`, it would read back to the start for each heading.)
+    let at = offset;
+    while (at > 0 && text.charAt(at - 1) !== "\n" && text.charAt(at - 1) !== "\r") at--;
+    return at;
+  };
+  // The indent of the content of each list item, from the content of the block that holds the item.
+  const widths = new Map<ListItem, number>();
+  // Goes past the marks and the indent of the first `count` containers on the line that starts at
+  // `from`, by the rules of CommonMark: a block quote has `>` after at most 3 columns of indent, then
+  // one optional space, and a list item has the indent of its content. Thus a `>` after 4 or more
+  // columns is text. A lazy line does not have all the marks: the cursor stops at the first one that
+  // is absent.
+  const pastMarks = (from: number, containers: readonly Container[], count: number): Cursor => {
+    const cursor: Cursor = { at: from, column: 0, base: 0 };
+    for (let index = 0; index < count; index++) {
+      const container = containers[index];
+      if (container === undefined) break;
+      if (container.type === "blockquote") {
+        const mark = pastSpace({ ...cursor });
+        if (mark.column - cursor.base > 3 || text.charAt(mark.at) !== ">") break;
+        cursor.at = mark.at + 1;
+        cursor.column = mark.column + 1;
+        // Of a tab after the `>`, one column is the optional space. The other columns are indent.
+        const next = text.charAt(cursor.at);
+        cursor.base = cursor.column + (next === " " || next === "\t" ? 1 : 0);
+        if (next === " ") pastSpace(cursor, cursor.at + 1);
+        continue;
+      }
+      const start = container.position?.start.offset ?? 0;
+      if (start >= from) {
+        // The first line of the item, which has the list marker. The content starts after the marker
+        // and its 1 to 4 columns of space. With more columns, or with no content, it starts after 1.
+        pastSpace(cursor, start);
+        const marker = /^(?:[-+*]|[0-9]{1,9}[.)])/u.exec(text.slice(start, start + 10))?.[0].length ?? 1;
+        cursor.at = start + marker;
+        cursor.column += marker;
+        const content = pastSpace({ ...cursor });
+        const space = content.column - cursor.column;
+        const blank = content.at >= text.length || text.charAt(content.at) === "\n" || text.charAt(content.at) === "\r";
+        const contentColumn = cursor.column + (blank || space < 1 || space > 4 ? 1 : space);
+        widths.set(container, contentColumn - cursor.base);
+        cursor.base = contentColumn;
+      } else {
+        // The marker line of the item gives the width. It has all the marks of the containers before
+        // the item, and their widths are known, so this call does not go deeper.
+        if (!widths.has(container)) pastMarks(lineStartOf(start), containers, index + 1);
+        const width = widths.get(container) ?? 0;
+        if (pastSpace({ ...cursor }).column - cursor.base < width) break;
+        cursor.base += width;
+      }
+      while (cursor.column < cursor.base && /[ \t]/u.test(text.charAt(cursor.at))) pastSpace(cursor, cursor.at + 1);
+    }
+    return cursor;
+  };
+  const add = (heading: MdastHeading, containers: readonly Container[]): void => {
     // The text of the heading, without the `#` marks or the setext underline. The position of a setext
     // heading starts at the link definitions before its text, so the line is that of its first text.
     const first = heading.children[0]?.position?.start.offset;
     const last = heading.children.at(-1)?.position?.end.offset;
     const start = first ?? heading.position?.start.offset ?? 0;
-    const source = first === undefined || last === undefined ? "" : text.slice(first, last);
     // In a block quote or a list item, a line after the first starts with the marks and the indent of
-    // its containers, which are not heading text. They take at most the characters that come before
-    // the text on the first line. A line can have fewer (a lazy line has none), and its text can
-    // start with `>` after 4 spaces, so remove only spaces, tabs and `>`, and at most that many.
-    // (Not `lastIndexOf`: in a file with no `\r`, it would read back to the start for each heading.)
-    let lineStart = start;
-    while (lineStart > 0 && text.charAt(lineStart - 1) !== "\n" && text.charAt(lineStart - 1) !== "\r") lineStart--;
-    const lines = source.split(/\r\n?|\n/u);
-    const prefix = lines.length > 1 ? new RegExp(`^[\\t >]{0,${start - lineStart}}`, "u") : undefined;
-    const rendered = renderHeadingText(lines.map((part, index) => (index > 0 && prefix ? part.replace(prefix, "") : part).trim()).join("\n"));
-    headings.push({ level: heading.depth, text: rendered, slug: slugger.slug(rendered), line: lineAt(start), nested });
+    // its containers, which are not heading text.
+    const lines: string[] = [];
+    if (first !== undefined && last !== undefined) {
+      const breaks = /\r\n?|\n/gu;
+      breaks.lastIndex = first;
+      let from = first;
+      for (let found = breaks.exec(text); found !== null && found.index < last; found = breaks.exec(text)) {
+        lines.push(text.slice(from, found.index).trim());
+        from = pastMarks(found.index + found[0].length, containers, containers.length).at;
+      }
+      lines.push(text.slice(from, Math.max(from, last)).trim());
+    }
+    const rendered = renderHeadingText(lines.join("\n"));
+    headings.push({ level: heading.depth, text: rendered, slug: slugger.slug(rendered), line: lineAt(start), nested: containers.length > 0 });
   };
   // Only blocks hold headings, so the walk does not go into paragraphs, tables or headings. It also
   // does not go into footnotes: GitHub shows them after all the other headings of the page, so a
-  // heading in a footnote does not change the slug of another heading.
-  const walk = (node: MdastNodes, depth: number): void => {
-    if (node.type === "heading") add(node, depth > 0);
-    else if (node.type === "root" || CONTAINERS.has(node.type)) {
-      const inner = node.type === "root" ? depth : depth + 1;
-      for (const child of "children" in node ? node.children : []) walk(child, inner);
+  // heading in a footnote does not change the slug of another heading. The walk keeps its own stack,
+  // so that a file with very deep nesting does not fill the call stack.
+  const containers: Container[] = [];
+  const open: { readonly children: readonly MdastNodes[]; next: number; readonly container: boolean }[] = [
+    { children: markdownToMdast(text, PARSE_OPTIONS).children, next: 0, container: false },
+  ];
+  for (let frame = open.at(-1); frame !== undefined; frame = open.at(-1)) {
+    const node = frame.children[frame.next++];
+    if (node === undefined) {
+      open.pop();
+      if (frame.container) containers.pop();
+    } else if (node.type === "heading") add(node, containers);
+    else if (node.type === "list") open.push({ children: node.children, next: 0, container: false });
+    else if (node.type === "blockquote" || node.type === "listItem") {
+      containers.push(node);
+      open.push({ children: node.children, next: 0, container: true });
     }
-  };
-  walk(markdownToMdast(text, PARSE_OPTIONS), 0);
+  }
   return headings;
 }

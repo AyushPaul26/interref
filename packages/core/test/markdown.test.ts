@@ -94,6 +94,23 @@ describe("extractHeadings", () => {
     assert.deepEqual(texts(quoted), ["Foo\n>bar", "Foo\n>bar", "Foo\n>bar", "Foo\n>bar"]);
   });
 
+  it("removes the marks of the containers also when a later line has more indent than the first", () => {
+    const texts = (markdown: string): string[] => extractHeadings(markdown).map((heading) => heading.text);
+    assert.deepEqual(texts("> Foo\n   > bar\n> ===\n\n- > Foo\n    >bar\n    > ===\n"), ["Foo\nbar", "Foo\nbar"]);
+    // The indent of a list item can be more than 3 columns, and a tab goes to the next multiple of 4.
+    assert.deepEqual(texts("1234567. > Foo\n         > bar\n         > ===\n\n-\t> Foo\n\t> bar\n\t> ===\n"), ["Foo\nbar", "Foo\nbar"]);
+    // After the indent of the list item, a `>` after 4 more columns is text.
+    assert.deepEqual(texts("- > Foo\n      >bar\n  > ===\n\n- - Foo\n    bar\n    ===\n"), ["Foo\n>bar", "Foo\nbar"]);
+    assert.equal(extractHeadings("> Foo\n   > bar\n> ===\n")[0]?.slug, "foobar");
+  });
+
+  it("reads a file with very deep nesting", () => {
+    const quotes = extractHeadings(`${">".repeat(20_000)} # deep\n`);
+    assert.deepEqual(quotes.map(({ slug, nested }) => [slug, nested]), [["deep", true]]);
+    const lists = extractHeadings(`${Array.from({ length: 5_000 }, (_, level) => `${" ".repeat(2 * level)}- item\n`).join("")}\n# top\n`);
+    assert.deepEqual(lists.map(({ slug, nested }) => [slug, nested]), [["top", false]]);
+  });
+
   it("leaves out a heading in a footnote, which GitHub shows after all the other headings", () => {
     const headings = extractHeadings("Text[^1]\n\n[^1]: note\n\n    # Note\n\n# Note\n");
     assert.deepEqual(headings.map(({ slug, line }) => [slug, line]), [["note", 7]]);

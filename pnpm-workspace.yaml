@@ -9,6 +9,13 @@ catalog:
   # Keep the version exact, and compare the headings of a large set of files before you change it.
   satteri: 0.11.7
 
+# pnpm installs an optional dependency only if it is for this machine. The WebAssembly build of
+# Sätteri (cpu wasm32) is for all machines: the two bundles use it where there is no native binary.
+supportedArchitectures:
+  cpu:
+    - current
+    - wasm32
+
 # Dependencies that may run install scripts. pnpm blocks all others.
 allowBuilds:
   esbuild: true
