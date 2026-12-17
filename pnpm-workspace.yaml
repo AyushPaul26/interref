@@ -21,3 +21,8 @@ minimumReleaseAgeExclude:
   - "@tsrs/linux-x64-musl@0.20.0-ts7.1.0-beta"
   - "@tsrs/win32-x64@0.20.0-ts7.1.0-beta"
   - tsrs@0.20.0-ts7.1.0-beta
+
+# Forced versions of indirect dependencies. @vscode/vsce asks for minimatch 10,
+# and no minimatch 10 release has the security fixes that are in 11.0.8.
+overrides:
+  minimatch: ^11.0.8
