@@ -31,6 +31,7 @@ import {
   problemLine,
   recordJson,
   refJson,
+  refsBySection,
   sarif,
   sectionOf,
   type ContextOptions,
@@ -322,17 +323,7 @@ function commandCheck(repo: Repo, values: Values, positionals: readonly string[]
         a.source.path < b.source.path ? -1 : a.source.path > b.source.path ? 1 : 0,
       )
     : scan.records;
-  const lines = (target: ResolvedTarget): { first: number; last: number } | undefined =>
-    repo.section(target.path, target.fragment?.slug);
-  const refsTo = (section: ResolvedTarget): RefRecord[] => {
-    const outer = lines(section);
-    return all.filter((ref) => {
-      if (ref.target?.path !== section.path || ref.target.kind !== "file" || outer === undefined) return false;
-      // Sections are nested, so two that share a line are the same, or one is in the other.
-      const inner = lines(ref.target);
-      return inner !== undefined && inner.first < outer.last && outer.first < inner.last;
-    });
-  };
+  const refsTo = refsBySection(repo, all);
 
   if (outputFormat === "sarif") console.log(JSON.stringify(sarif(problems), null, 2));
   else if (outputFormat !== "text") {
