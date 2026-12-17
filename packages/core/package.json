@@ -1,6 +1,6 @@
 {
   "name": "@interref/core",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "private": true,
   "description": "Scanner, resolver and checker shared by the interref CLI and VS Code extension",
   "license": "Apache-2.0",
