@@ -3,6 +3,7 @@
 import {
   displayPath,
   LineIndex,
+  RefGraph,
   RULE_SEVERITY,
   type RefRecord,
   type Repo,
@@ -25,6 +26,37 @@ export function problemLine(record: RefRecord): string {
 /** What a stamp covers: a file, or the section of a heading such as `docs/spec.md#tokens`. */
 export function sectionOf(target: ResolvedTarget): string {
   return target.fragment === undefined ? target.path : `${target.path}#${target.fragment.slug}`;
+}
+
+/** Look up refs affected by a stale stamp, resolving each file and slug once per report. */
+export function refsBySection(repo: Pick<Repo, "section">, records: readonly RefRecord[]) {
+  type Bounds = ReturnType<Repo["section"]>;
+  const files = new Map<string, Map<string | undefined, Bounds>>();
+  let graph: RefGraph | undefined;
+
+  return (section: ResolvedTarget): RefRecord[] => {
+    const { path } = section;
+    let ranges = files.get(path);
+    if (ranges === undefined) {
+      ranges = new Map();
+      files.set(path, ranges);
+    }
+    const lines = (target: ResolvedTarget): Bounds => {
+      const slug = target.fragment?.slug;
+      if (!ranges.has(slug)) ranges.set(slug, repo.section(path, slug));
+      return ranges.get(slug);
+    };
+
+    const outer = lines(section);
+    if (outer === undefined) return [];
+    graph ??= new RefGraph(records);
+    return graph.incoming(path).filter((ref) => {
+      if (ref.target?.kind !== "file") return false;
+      // Sections are nested, so two that share a line are the same, or one is in the other.
+      const inner = lines(ref.target);
+      return inner !== undefined && inner.first < outer.last && outer.first < inner.last;
+    });
+  };
 }
 
 export function describeTarget(record: RefRecord): string {
