@@ -1,12 +1,11 @@
 /**
- * Markdown headings and their GitHub slugs. The CommonMark parser micromark finds the headings, with
- * the table extension of GitHub Flavored Markdown, so that a `#` line in a code block, an HTML block
- * or a comment is not a heading, and a `---` line after a table is not a setext underline. The slug
- * rules are those of GitHub.
+ * Markdown headings and their GitHub slugs. The CommonMark and GitHub Flavored Markdown parser Sätteri
+ * finds the headings, so that a `#` line in a code block, an HTML block or a comment is not a heading,
+ * and a `---` line after a table is not a setext underline. The slug rules are those of GitHub.
  */
 
-import { parse, postprocess, preprocess } from "micromark";
-import { gfmTable } from "micromark-extension-gfm-table";
+import type { Heading as MdastHeading, Nodes as MdastNodes } from "mdast";
+import { markdownToMdast } from "satteri";
 
 export interface Heading {
   /** 1 to 6. */
@@ -113,16 +112,19 @@ export function renderHeadingText(source: string): string {
 const FRONT_MATTER = /^---\r?\n(?:[^\n]*\n)*?(?:---|\.\.\.)\r?(?=\n|$)/u;
 
 /** The blocks that hold other blocks. A heading in one of them is `nested`. */
-const CONTAINERS: ReadonlySet<string> = new Set(["blockQuote", "listOrdered", "listUnordered"]);
+const CONTAINERS: ReadonlySet<string> = new Set(["blockquote", "list", "listItem"]);
+
+/** The parser options. The front matter is our own code, because GitHub does not take TOML front matter. */
+const PARSE_OPTIONS = { position: true, features: { frontmatter: false } } as const;
 
 /** Returns the headings of a Markdown file with their slugs, in the order of the file. */
 export function extractHeadings(markdown: string): Heading[] {
   // The front matter is not Markdown. Its line breaks stay, so that the lines keep their numbers.
   const text = markdown.replace(/^\uFEFF/u, "").replace(FRONT_MATTER, (front) => front.replace(/[^\r\n]+/gu, ""));
-  const events = postprocess(parse({ extensions: [gfmTable()] }).document().write(preprocess()(text, undefined, true)));
   const headings: Heading[] = [];
   const slugger = new Slugger();
-  // micromark also ends a line at a lone `\r`. The stamps do not (see `stampLines`), so count `\n`.
+  // The parser also ends a line at a lone `\r`. The stamps do not (see `stampLines`), so count `\n`.
+  // Offsets are in UTF-16 code units, as in a JavaScript string.
   let line = 1;
   let counted = 0;
   const lineAt = (offset: number): number => {
@@ -132,25 +134,35 @@ export function extractHeadings(markdown: string): Heading[] {
     }
     return line;
   };
-  let depth = 0;
-  let open: { level: number; source: string; line: number; nested: boolean } | undefined;
-  for (const [kind, token, context] of events) {
-    const type: string = token.type;
-    if (CONTAINERS.has(type)) depth += kind === "enter" ? 1 : -1;
-    else if (type === "atxHeading" || type === "setextHeading") {
-      if (kind === "enter") open = { level: 0, source: "", line: lineAt(token.start.offset), nested: depth > 0 };
-      else if (open !== undefined) {
-        const source = open.source.split(/\r\n?|\n/u).map((part) => part.trim()).join("\n");
-        const rendered = renderHeadingText(source);
-        headings.push({ level: open.level, text: rendered, slug: slugger.slug(rendered), line: open.line, nested: open.nested });
-        open = undefined;
-      }
-    } else if (kind === "enter" && open !== undefined) {
-      // An ATX heading can have a closing sequence too: the first one gives the level.
-      if (type === "atxHeadingSequence" && open.level === 0) open.level = token.end.offset - token.start.offset;
-      else if (type === "setextHeadingLineSequence") open.level = context.sliceSerialize(token).startsWith("=") ? 1 : 2;
-      else if (type === "atxHeadingText" || type === "setextHeadingText") open.source = context.sliceSerialize(token);
+  const add = (heading: MdastHeading, nested: boolean): void => {
+    // The text of the heading, without the `#` marks or the setext underline. The position of a setext
+    // heading starts at the link definitions before its text, so the line is that of its first text.
+    const first = heading.children[0]?.position?.start.offset;
+    const last = heading.children.at(-1)?.position?.end.offset;
+    const start = first ?? heading.position?.start.offset ?? 0;
+    const source = first === undefined || last === undefined ? "" : text.slice(first, last);
+    // In a block quote or a list item, a line after the first starts with the marks and the indent of
+    // its containers, which are not heading text. They take at most the characters that come before
+    // the text on the first line. A line can have fewer (a lazy line has none), and its text can
+    // start with `>` after 4 spaces, so remove only spaces, tabs and `>`, and at most that many.
+    // (Not `lastIndexOf`: in a file with no `\r`, it would read back to the start for each heading.)
+    let lineStart = start;
+    while (lineStart > 0 && text.charAt(lineStart - 1) !== "\n" && text.charAt(lineStart - 1) !== "\r") lineStart--;
+    const lines = source.split(/\r\n?|\n/u);
+    const prefix = lines.length > 1 ? new RegExp(`^[\\t >]{0,${start - lineStart}}`, "u") : undefined;
+    const rendered = renderHeadingText(lines.map((part, index) => (index > 0 && prefix ? part.replace(prefix, "") : part).trim()).join("\n"));
+    headings.push({ level: heading.depth, text: rendered, slug: slugger.slug(rendered), line: lineAt(start), nested });
+  };
+  // Only blocks hold headings, so the walk does not go into paragraphs, tables or headings. It also
+  // does not go into footnotes: GitHub shows them after all the other headings of the page, so a
+  // heading in a footnote does not change the slug of another heading.
+  const walk = (node: MdastNodes, depth: number): void => {
+    if (node.type === "heading") add(node, depth > 0);
+    else if (node.type === "root" || CONTAINERS.has(node.type)) {
+      const inner = node.type === "root" ? depth : depth + 1;
+      for (const child of "children" in node ? node.children : []) walk(child, inner);
     }
-  }
+  };
+  walk(markdownToMdast(text, PARSE_OPTIONS), 0);
   return headings;
 }

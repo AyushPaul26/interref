@@ -59,6 +59,12 @@ describe("stamps", () => {
     assert.equal(stamp(setext, "spec"), stamp(setext));
   });
 
+  it("starts the section of a setext heading after a link definition before it", () => {
+    const text = "[x]: /url\nFoo\n===\nSection content.\n";
+    assert.equal(stamp(text, "foo"), sha("Foo\n===\nSection content."));
+    assert.equal(stamp(text.replace("/url", "/new-url"), "foo"), stamp(text, "foo"));
+  });
+
   it("does not end a section at a heading in a block quote or a list item, or at a # line in code", () => {
     const text = "## Tokens\n\n> ## Note\n> Quoted.\n\n- # Item\n\n```sh\n# comment\n```\n\nLast line.\n\n## Sessions\n";
     assert.equal(stamp(text, "tokens"), sha("## Tokens\n> ## Note\n> Quoted.\n- # Item\n```sh\n# comment\n```\nLast line."));

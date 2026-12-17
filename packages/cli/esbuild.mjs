@@ -1,5 +1,7 @@
 // Bundles the CLI and @interref/core (from its TypeScript source) into one file for npm.
 // The bundle also holds the version and the agent guide (skills/iref/SKILL.md) for --guide.
+// The Markdown parser Sätteri is not in the bundle: it is a dependency of the npm package, so that
+// npm installs only the native binary of the platform.
 /// <reference types="node" />
 import { readFileSync } from "node:fs";
 import { build } from "esbuild";
@@ -21,6 +23,7 @@ await build({
   platform: "node",
   target: "node22",
   conditions: ["source"],
+  external: ["satteri"],
   define: {
     INTERREF_VERSION: JSON.stringify(manifest.version),
     INTERREF_GUIDE: JSON.stringify(guide),

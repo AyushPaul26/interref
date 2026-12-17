@@ -37,6 +37,9 @@
     "prepack": "cp ../../LICENSE ../../THIRD-PARTY-NOTICES . && node ../../scripts/npm-readme.mjs",
     "test": "node --test \"dist/test/**/*.test.js\""
   },
+  "dependencies": {
+    "satteri": "catalog:"
+  },
   "devDependencies": {
     "@interref/core": "workspace:*",
     "@types/node": "catalog:",

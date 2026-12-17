@@ -107,13 +107,14 @@
   },
   "scripts": {
     "bundle": "node esbuild.mjs",
-    "package": "cp ../../LICENSE ../../THIRD-PARTY-NOTICES . && vsce package --no-dependencies --out interref.vsix"
+    "package": "cp ../../LICENSE ../../THIRD-PARTY-NOTICES . && node satteri.mjs && vsce package --no-dependencies --out interref.vsix"
   },
   "devDependencies": {
     "@interref/core": "workspace:*",
     "@types/node": "catalog:",
     "@types/vscode": "~1.100.0",
     "@vscode/vsce": "^4.0.0",
-    "esbuild": "catalog:"
+    "esbuild": "catalog:",
+    "satteri": "catalog:"
   }
 }

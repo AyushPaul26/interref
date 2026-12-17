@@ -5,6 +5,9 @@ packages:
 catalog:
   "@types/node": ^22.20.5
   esbuild: ^0.28.2
+  # Sätteri is before 1.0: a minor version can change which headings it finds, and thus the stamps.
+  # Keep the version exact, and compare the headings of a large set of files before you change it.
+  satteri: 0.11.7
 
 # Dependencies that may run install scripts. pnpm blocks all others.
 allowBuilds:

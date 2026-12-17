@@ -16,12 +16,11 @@
     "test": "node --test \"dist/test/**/*.test.js\""
   },
   "dependencies": {
-    "micromark": "^4.0.3",
-    "micromark-extension-gfm-table": "^2.1.2",
+    "satteri": "catalog:",
     "yaml": "^2.9.1"
   },
   "devDependencies": {
-    "@types/node": "catalog:",
-    "micromark-util-types": "^2.0.3"
+    "@types/mdast": "^4.0.4",
+    "@types/node": "catalog:"
   }
 }
