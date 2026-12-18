@@ -1,5 +1,6 @@
 **
 !dist/extension.js
+!dist/satteri/*.wasm
 !package.json
 !README.md
 !LICENSE

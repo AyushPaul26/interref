@@ -84,6 +84,62 @@ describe("extractHeadings", () => {
     ]);
   });
 
+  it("reads a heading of more lines in a block quote or a list item without the marks of its containers", () => {
+    const texts = (markdown: string): string[] => extractHeadings(markdown).map((heading) => heading.text);
+    assert.deepEqual(texts("> Foo\n> bar\n> ===\n\n> - Foo\n>   *bar*\n>   ===\n"), ["Foo\nbar", "Foo\nbar"]);
+    // A lazy line has no marks, and a line with none after the `>` still has them.
+    assert.deepEqual(texts("> Foo\nbar\n> ===\n\n> Foo\n>bar\n> ===\n\n> Foo\r> bar\r> ===\r"), ["Foo\nbar", "Foo\nbar", "Foo\nbar"]);
+    // After 4 spaces, a `>` is text, not the start of a block quote.
+    const quoted = "- Foo\n      >bar\n  ---\n\n> Foo\n>     >bar\n> ===\n\n> Foo\n    >bar\n> ===\n\nFoo\n    >bar\n===\n";
+    assert.deepEqual(texts(quoted), ["Foo\n>bar", "Foo\n>bar", "Foo\n>bar", "Foo\n>bar"]);
+  });
+
+  it("removes the marks of the containers also when a later line has more indent than the first", () => {
+    const texts = (markdown: string): string[] => extractHeadings(markdown).map((heading) => heading.text);
+    assert.deepEqual(texts("> Foo\n   > bar\n> ===\n\n- > Foo\n    >bar\n    > ===\n"), ["Foo\nbar", "Foo\nbar"]);
+    // The indent of a list item can be more than 3 columns, and a tab goes to the next multiple of 4.
+    assert.deepEqual(texts("1234567. > Foo\n         > bar\n         > ===\n\n-\t> Foo\n\t> bar\n\t> ===\n"), ["Foo\nbar", "Foo\nbar"]);
+    // After the indent of the list item, a `>` after 4 more columns is text.
+    assert.deepEqual(texts("- > Foo\n      >bar\n  > ===\n\n- - Foo\n    bar\n    ===\n"), ["Foo\n>bar", "Foo\nbar"]);
+    assert.equal(extractHeadings("> Foo\n   > bar\n> ===\n")[0]?.slug, "foobar");
+  });
+
+  it("reads a file with very deep nesting", () => {
+    const quotes = extractHeadings(`${">".repeat(20_000)} # deep\n`);
+    assert.deepEqual(quotes.map(({ slug, nested }) => [slug, nested]), [["deep", true]]);
+    const lists = extractHeadings(`${Array.from({ length: 5_000 }, (_, level) => `${" ".repeat(2 * level)}- item\n`).join("")}\n# top\n`);
+    assert.deepEqual(lists.map(({ slug, nested }) => [slug, nested]), [["top", false]]);
+  });
+
+  it("leaves out a heading in a footnote, which GitHub shows after all the other headings", () => {
+    const headings = extractHeadings("Text[^1]\n\n[^1]: note\n\n    # Note\n\n# Note\n");
+    assert.deepEqual(headings.map(({ slug, line }) => [slug, line]), [["note", 7]]);
+  });
+
+  it("gives a setext heading after a link definition the line of its text", () => {
+    assert.deepEqual(extractHeadings("[x]: /url\nFoo\n===\nSection content.\n").map((h) => [h.slug, h.line]), [["foo", 2]]);
+  });
+
+  it("takes time in proportion to the size of the file, also with many lists", () => {
+    const block = (i: number): string => `## Section ${i}\n\nText ${i}.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n- one\n- two\n\n`;
+    const file = (blocks: number): string => Array.from({ length: blocks }, (_, i) => block(i)).join("");
+    const time = (text: string): number => {
+      let best = Infinity;
+      for (let run = 0; run < 3; run++) {
+        const start = performance.now();
+        extractHeadings(text);
+        best = Math.min(best, performance.now() - start);
+      }
+      return best;
+    };
+    const small = file(1_000);
+    const large = file(8_000);
+    assert.equal(extractHeadings(large).length, 8_000);
+    // 8 times the text. A parser with quadratic time takes about 64 times as long.
+    const ratio = time(large) / time(small);
+    assert.ok(ratio < 24, `8 times the text took ${ratio.toFixed(1)} times as long`);
+  });
+
   it("gives each heading its line, where only a line feed ends a line", () => {
     const lines = (markdown: string): number[] => extractHeadings(markdown).map((heading) => heading.line);
     assert.deepEqual(lines("---\ntitle: x\n---\n# A\n\nTitle\nmore\n=====\n\r\n## B\r\n"), [4, 6, 10]);

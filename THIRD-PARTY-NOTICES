@@ -22,62 +22,60 @@ THIS SOFTWARE.
 
 --------------------------------------------------------------------------------
 
-micromark (https://github.com/micromark/micromark) and the packages that it uses:
-decode-named-character-reference, micromark, micromark-core-commonmark,
-micromark-extension-gfm-table, micromark-factory-destination, micromark-factory-
-label, micromark-factory-space, micromark-factory-title, micromark-factory-
-whitespace, micromark-util-character, micromark-util-chunked, micromark-util-
-classify-character, micromark-util-combine-extensions, micromark-util-decode-
-numeric-character-reference, micromark-util-edit-map, micromark-util-encode,
-micromark-util-html-tag-name, micromark-util-normalize-identifier, micromark-
-util-resolve-all, micromark-util-sanitize-uri, micromark-util-subtokenize
+Sätteri (https://github.com/bruits/satteri): its JavaScript code and its
+WebAssembly build. The CLI holds the JavaScript code, and installs the native
+binary from npm as a dependency. The VS Code extension holds the JavaScript code
+and the WebAssembly build.
+Copyright (c) 2026 Bruits
 
-(The MIT License)
+In the VS Code extension, the WebAssembly build of Sätteri runs with the
+software below, which has the same license:
 
-Copyright (c) Titus Wormer <tituswormer@gmail.com>
+@napi-rs/wasm-runtime (https://github.com/napi-rs/napi-rs)
+Copyright (c) 2020-present LongYinan
 
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of this software and associated documentation files (the
-'Software'), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish,
-distribute, sublicense, and/or sell copies of the Software, and to
-permit persons to whom the Software is furnished to do so, subject to
-the following conditions:
+@emnapi/core, @emnapi/runtime and @emnapi/wasi-threads
+(https://github.com/toyobayashi/emnapi)
+Copyright (c) 2021-present Toyobayashi
 
-The above copyright notice and this permission notice shall be
-included in all copies or substantial portions of the Software.
+@tybys/wasm-util (https://github.com/toyobayashi/wasm-util)
+Copyright (c) 2022-present Toyobayashi
 
-THE SOFTWARE IS PROVIDED 'AS IS', WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
-IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
-TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
-SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 --------------------------------------------------------------------------------
 
-character-entities (https://github.com/wooorm/character-entities)
+tslib (https://github.com/microsoft/tslib), which @tybys/wasm-util uses in the
+VS Code extension
+BSD Zero Clause License
 
-(The MIT License)
+Copyright (c) Microsoft Corporation.
 
-Copyright (c) 2015 Titus Wormer <tituswormer@gmail.com>
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted.
 
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of this software and associated documentation files (the
-'Software'), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish,
-distribute, sublicense, and/or sell copies of the Software, and to
-permit persons to whom the Software is furnished to do so, subject to
-the following conditions:
-
-The above copyright notice and this permission notice shall be
-included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED 'AS IS', WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
-IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
-TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
-SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
+AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
+OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.

@@ -13,7 +13,10 @@ design is in the "Proposal: Cross-File Reference System" doc (2026-10-19).
 
 All three are TypeScript. The extension calls `core` directly, so the editor and the CLI give the
 same result for the same ref. `@interref/core` is not published. esbuild bundles it into the CLI and
-into the extension.
+into the extension. The exception is its Markdown parser, Sätteri, which is Rust code: the two
+bundles hold only the JavaScript of Sätteri. The CLI gets the native binary from the `satteri`
+package that npm installs, and the extension has the WebAssembly build next to its bundle (see
+Headings, sections and rendered files).
 
 ## Setup
 
@@ -68,20 +71,50 @@ the lexer, on repos that use the languages you changed.
 
 ## Headings, sections and rendered files
 
-`packages/core/src/markdown.ts` finds the headings with [micromark](https://github.com/micromark/micromark),
-a CommonMark parser, and its table extension. It uses the parser events only for the place, the
-level and the source text of each heading. The slug rules are our own code, and so is the front
-matter. esbuild bundles micromark into the CLI and the extension, so its license is in
-`THIRD-PARTY-NOTICES`.
+`packages/core/src/markdown.ts` finds the headings with [Sätteri](https://satteri.bruits.org/docs/),
+a CommonMark and GitHub Flavored Markdown parser in Rust. It uses the mdast tree only for the
+place, the level and the source text of each heading. The slug rules are our own code, and so is
+the front matter, because GitHub does not take the TOML front matter that Sätteri takes.
+
+Sätteri is before 1.0, and a minor version can change which headings it finds. Thus its version
+is exact, in the `catalog` of `pnpm-workspace.yaml`. Before you change the version, compare the
+level, text, slug, line and `nested` of each heading, old and new, on a large set of Markdown files.
+
+Sätteri has one npm package with a native binary for each platform, and a WebAssembly build of the
+same parser, which gives the same headings on all platforms. The two bundles hold the JavaScript of
+Sätteri, with our own loader in place of its napi-rs loader (the esbuild plugin in
+`scripts/satteri.mjs`). The loader gets the parser at the first call, so a command that reads no
+Markdown needs no parser. The two tools use different builds:
+
+- The CLI uses the native binary. `satteri` is a dependency of the npm package, so npm installs
+  only the binary of the platform, and the loader finds it through that package. If there is none
+  (a platform without a binary such as linux-arm, or `npm install --omit=optional`), a command that
+  reads Markdown stops with a message that tells how to get the WebAssembly build: `npm install
+  --cpu=wasm32` makes npm install the package of the build, and the loader uses it.
+- The extension uses only the WebAssembly build, so that one small `.vsix` is for all platforms. The
+  `.wasm` file (3.2 MB) is in `dist/satteri/`, and its JavaScript is in the bundle. pnpm installs
+  the package of the build because `supportedArchitectures` in `pnpm-workspace.yaml` has `wasm32`.
+
+The WebAssembly build takes 1.3 to 2.4 times as long as the native binary (more for many small
+files), and it starts in about 20 ms. It frees its memory only when the event loop turns: about
+550 MB of Markdown in one synchronous loop fills its 4 GB of memory. The tools parse only the
+Markdown files that a ref with a heading points to (and, for completion and navigation in the
+extension, the files that the user works on), so this limit is far away.
+
+esbuild bundles Sätteri, and in the extension also the packages that its WebAssembly build uses, so
+their licenses are in `THIRD-PARTY-NOTICES`.
 
 A stamp hashes lines of the text, not parser output: the headings give only the first and the last
 line of a section (`sectionLines` in `stamp.ts`). So a new parser version changes a stamp only if
 it moves a heading. Line numbers count `\n` only, as `stampLines` does, not the lone `\r` that
-micromark also takes as a line end. Two headings can thus have the same line: a section always has
-its heading line, so it then includes the next heading.
+Sätteri also takes as a line end. Two headings can thus have the same line: a section always has
+its heading line, so it then includes the next heading. A setext heading gets the line of its text,
+also when a link definition comes before the text in the same paragraph.
 
 A heading in a block quote or a list item is `nested`. It takes its slug, so that the slugs after it
-agree with GitHub, but it has no section and a ref cannot name it (`missing-anchor`).
+agree with GitHub, but it has no section and a ref cannot name it (`missing-anchor`). A heading in a
+footnote is not in the list: GitHub shows the footnotes after all the other headings of the page, so
+such a heading does not change the slug of another heading.
 
 For a file that a `render` rule of the config names, `Repo` gets the text from the command of the
 rule (`renderWithCommand` in `repo.ts`), and the headings and stamps come from that text. A `Repo`
@@ -102,7 +135,7 @@ renders in the middle of a synchronous scan. Each message that shows a render co
 ## CLI
 
 `pnpm build` writes the CLI and `@interref/core` into one file, `packages/cli/dist/interref.mjs`.
-That file is the whole npm package, so it has no dependencies at run time. esbuild also writes the
+That file is the whole npm package. Its only dependency at run time is Sätteri. esbuild also writes the
 version from `package.json` into the bundle, for `--version` and the update check, and the agent
 guide `skills/iref/SKILL.md`, for `--guide`. It adds the version to the guide's frontmatter as
 `metadata.interref-version`, so do not write a `metadata` key in `SKILL.md`. `prepack` copies the repo README, LICENSE and

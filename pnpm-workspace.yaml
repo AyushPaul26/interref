@@ -5,6 +5,17 @@ packages:
 catalog:
   "@types/node": ^22.20.5
   esbuild: ^0.28.2
+  # Sätteri is before 1.0: a minor version can change which headings it finds, and thus the stamps.
+  # Keep the version exact, and compare the headings of a large set of files before you change it.
+  satteri: 0.11.7
+
+# pnpm installs an optional dependency only if it is for this machine. The WebAssembly build of
+# Sätteri (cpu wasm32) is necessary on all machines: the build of the extension bundles its
+# JavaScript and copies its .wasm file. The CLI bundle does not hold it.
+supportedArchitectures:
+  cpu:
+    - current
+    - wasm32
 
 # Dependencies that may run install scripts. pnpm blocks all others.
 allowBuilds:

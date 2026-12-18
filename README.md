@@ -28,6 +28,14 @@ npm install --global @normal-computing/interref   # installs `interref` and its 
 npx @normal-computing/interref check               # or run it with no install
 ```
 
+To read Markdown headings, the CLI uses a native parser, which npm installs for macOS, Linux and
+Windows on x64 and arm64, for Android on arm64 and for FreeBSD on x64. On another platform, install
+with the WebAssembly build of the parser, which is about 2 times slower:
+
+```sh
+npm install --global --cpu=wasm32 @normal-computing/interref
+```
+
 The VS Code extension is not in the Marketplace. The CLI installs it from the newest
 [GitHub release](https://github.com/normal-computing-oss/interref/releases):
 
