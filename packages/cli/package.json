@@ -1,6 +1,6 @@
 {
   "name": "@normal-computing/interref",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "description": "Check, list and graph iref: cross-file links written in comments",
   "keywords": [
     "links",

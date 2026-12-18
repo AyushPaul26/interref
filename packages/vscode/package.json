@@ -2,7 +2,7 @@
   "name": "vscode-interref",
   "displayName": "interref",
   "description": "Follow, preview, check and graph iref: cross-file links in comments",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "publisher": "normal-computing",
   "private": true,
   "license": "Apache-2.0",
