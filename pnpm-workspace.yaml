@@ -10,7 +10,8 @@ catalog:
   satteri: 0.11.7
 
 # pnpm installs an optional dependency only if it is for this machine. The WebAssembly build of
-# Sätteri (cpu wasm32) is for all machines: the two bundles use it where there is no native binary.
+# Sätteri (cpu wasm32) is necessary on all machines: the build of the extension bundles its
+# JavaScript and copies its .wasm file. The CLI bundle does not hold it.
 supportedArchitectures:
   cpu:
     - current

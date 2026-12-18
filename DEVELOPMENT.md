@@ -13,9 +13,10 @@ design is in the "Proposal: Cross-File Reference System" doc (2026-10-19).
 
 All three are TypeScript. The extension calls `core` directly, so the editor and the CLI give the
 same result for the same ref. `@interref/core` is not published. esbuild bundles it into the CLI and
-into the extension. The exception is its Markdown parser, Sätteri, which has native binaries: the
-CLI bundle does not hold Sätteri, and the extension bundle holds only its JavaScript (see Headings,
-sections and rendered files).
+into the extension. The exception is its Markdown parser, Sätteri, which is Rust code: the two
+bundles hold only the JavaScript of Sätteri. The CLI gets the native binary from the `satteri`
+package that npm installs, and the extension has the WebAssembly build next to its bundle (see
+Headings, sections and rendered files).
 
 ## Setup
 
@@ -96,8 +97,9 @@ Markdown needs no parser. The two tools use different builds:
 
 The WebAssembly build takes 1.3 to 2.4 times as long as the native binary (more for many small
 files), and it starts in about 20 ms. It frees its memory only when the event loop turns: about
-550 MB of Markdown in one synchronous loop fills its 4 GB of memory. The tools parse only the files
-that a ref with a heading points to, so this limit is far away.
+550 MB of Markdown in one synchronous loop fills its 4 GB of memory. The tools parse only the
+Markdown files that a ref with a heading points to (and, for completion and navigation in the
+extension, the files that the user works on), so this limit is far away.
 
 esbuild bundles Sätteri, and in the extension also the packages that its WebAssembly build uses, so
 their licenses are in `THIRD-PARTY-NOTICES`.

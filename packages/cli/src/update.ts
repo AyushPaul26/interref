@@ -2,6 +2,8 @@
 
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// The import has its own name, because the banner of the bundle also imports `createRequire`.
+import { createRequire as requireFrom } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -47,10 +49,30 @@ export function compareVersions(a: string, b: string): number {
 
 export const isStable = (version: string): boolean => !version.includes("-");
 
-/** The text that asks the user to upgrade, or undefined when `latest` is not a newer stable version. */
-export function upgradeMessage(name: string, current: string, latest: string | undefined): string | undefined {
+/**
+ * True when npm installed the WebAssembly build of the Markdown parser Sätteri, which it does only
+ * with the option `--cpu=wasm32` (see the loader in scripts/satteri.mjs). The names are not
+ * literals, so that esbuild does not look for the packages.
+ */
+export function hasWasmParser(): boolean {
+  try {
+    const satteri = requireFrom(import.meta.url).resolve(["satteri"].join(""));
+    requireFrom(satteri).resolve(["@bruits/satteri-wasm32-wasi"].join(""));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The text that asks the user to upgrade, or undefined when `latest` is not a newer stable version.
+ * With `wasm`, the command keeps the option that installs the WebAssembly build of the parser:
+ * npm does not keep the option from the first install, and an upgrade without it removes the build.
+ */
+export function upgradeMessage(name: string, current: string, latest: string | undefined, wasm = false): string | undefined {
   if (latest === undefined || !isStable(latest) || compareVersions(latest, current) <= 0) return undefined;
-  return `${name} ${latest} is available. You have ${current}. To upgrade, run:\n  npm install --global ${PACKAGE}`;
+  const option = wasm ? "--cpu=wasm32 " : "";
+  return `${name} ${latest} is available. You have ${current}. To upgrade, run:\n  npm install --global ${option}${PACKAGE}`;
 }
 
 async function getJson(url: string, timeoutMs: number): Promise<unknown> {
@@ -116,7 +138,7 @@ export function updateCheckDisabled(env: NodeJS.ProcessEnv): boolean {
 export async function upgradeNotice(name: string): Promise<string | undefined> {
   if (process.stderr.isTTY !== true || updateCheckDisabled(process.env)) return undefined;
   const cache = readCache();
-  if (cache !== undefined && Date.now() - cache.checkedAt < CHECK_INTERVAL_MS) return upgradeMessage(name, VERSION, cache.latest);
+  if (cache !== undefined && Date.now() - cache.checkedAt < CHECK_INTERVAL_MS) return upgradeMessage(name, VERSION, cache.latest, hasWasmParser());
   let latest = cache?.latest;
   try {
     latest = (await latestOnNpm(NOTICE_TIMEOUT_MS)) ?? latest;
@@ -124,7 +146,7 @@ export async function upgradeNotice(name: string): Promise<string | undefined> {
     // Offline, slow or npm is down: use the last answer, and try again tomorrow.
   }
   writeCache(latest === undefined ? { checkedAt: Date.now() } : { checkedAt: Date.now(), latest });
-  return upgradeMessage(name, VERSION, latest);
+  return upgradeMessage(name, VERSION, latest, hasWasmParser());
 }
 
 interface Release {

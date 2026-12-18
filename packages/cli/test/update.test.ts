@@ -26,6 +26,11 @@ describe("upgradeMessage", () => {
     assert.equal(upgradeMessage("interref", "0.1.0", "0.2.0-beta.3"), undefined);
     assert.equal(upgradeMessage("interref", "0.1.0", undefined), undefined);
   });
+
+  it("keeps the option that installs the WebAssembly build of the parser", () => {
+    assert.match(upgradeMessage("interref", "0.1.0", "0.2.0") ?? "", /\n {2}npm install --global @normal-computing\/interref$/u);
+    assert.match(upgradeMessage("interref", "0.1.0", "0.2.0", true) ?? "", /\n {2}npm install --global --cpu=wasm32 @normal-computing\/interref$/u);
+  });
 });
 
 describe("updateCheckDisabled", () => {

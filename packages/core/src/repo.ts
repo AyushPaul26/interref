@@ -411,7 +411,9 @@ export class Repo {
     }
     const key = slug === undefined ? "" : `#${slug}`;
     if (!cached.stamps.has(key)) {
-      cached.stamps.set(key, cached.lines === undefined ? undefined : stampOf(cached.lines, this.sectionHeadings(path), slug));
+      // The stamp of the whole file needs no headings, and thus no Markdown parser.
+      const headings = slug === undefined ? [] : this.sectionHeadings(path);
+      cached.stamps.set(key, cached.lines === undefined ? undefined : stampOf(cached.lines, headings, slug));
     }
     return cached.stamps.get(key);
   }
@@ -421,7 +423,7 @@ export class Repo {
    * `sectionLines` gives them. For a rendered file, they are lines of the rendered text.
    */
   section(path: string, slug?: string): { first: number; last: number } | undefined {
-    return sectionLines(this.sectionHeadings(path), slug);
+    return sectionLines(slug === undefined ? [] : this.sectionHeadings(path), slug);
   }
 
   /**
