@@ -64,13 +64,27 @@ const ENTITIES: Readonly<Record<string, string>> = {
   nbsp: " ",
 };
 
+// CommonMark angle autolinks: a URI with a scheme, or an email address.
+// oxlint-disable-next-line eslint/no-control-regex -- CommonMark excludes ASCII control characters.
+const AUTOLINK = /<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\u0000-\u0020\u007f]*|[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*)>/uy;
+const HTML_TAG = /<\/?[A-Za-z][^>]*>/uy;
+
+function decodeHeadingEntities(text: string): string {
+  return text.replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/giu, (whole, name: string) => {
+    if (!name.startsWith("#")) return ENTITIES[name.toLowerCase()] ?? whole;
+    const hex = name.charAt(1) === "x" || name.charAt(1) === "X";
+    const code = Number.parseInt(name.slice(hex ? 2 : 1), hex ? 16 : 10);
+    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+  });
+}
+
 /** Removes inline Markdown from heading source, leaving the text that GitHub renders. */
 export function renderHeadingText(source: string): string {
-  let text = source
+  const text = source
     .replace(/!\[([^\]]*)\]\([^)]*\)/gu, "$1")
-    .replace(/\[([^\]]*)\](?:\([^)]*\)|\[[^\]]*\])/gu, "$1")
-    .replace(/<\/?[A-Za-z][^>]*>/gu, "");
+    .replace(/\[([^\]]*)\](?:\([^)]*\)|\[[^\]]*\])/gu, "$1");
   // Code spans and backslash escapes are literal; strip emphasis only outside them.
+  let literal = "";
   let out = "";
   let plain = "";
   const flush = (): void => {
@@ -95,17 +109,27 @@ export function renderHeadingText(source: string): string {
         continue;
       }
     }
+    if (ch === "<") {
+      AUTOLINK.lastIndex = i;
+      const link = AUTOLINK.exec(text);
+      if (link !== null) {
+        flush();
+        literal += decodeHeadingEntities(out) + link[1];
+        out = "";
+        i = AUTOLINK.lastIndex;
+        continue;
+      }
+      HTML_TAG.lastIndex = i;
+      if (HTML_TAG.test(text)) {
+        i = HTML_TAG.lastIndex;
+        continue;
+      }
+    }
     plain += ch;
     i++;
   }
   flush();
-  text = out.replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/giu, (whole, name: string) => {
-    if (!name.startsWith("#")) return ENTITIES[name.toLowerCase()] ?? whole;
-    const hex = name.charAt(1) === "x" || name.charAt(1) === "X";
-    const code = Number.parseInt(name.slice(hex ? 2 : 1), hex ? 16 : 10);
-    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
-  });
-  return text.trim();
+  return (literal + decodeHeadingEntities(out)).trim();
 }
 
 /** A YAML front matter: `---` on the first line, up to a line `---` or `...`. */

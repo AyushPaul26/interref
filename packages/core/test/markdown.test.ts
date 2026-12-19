@@ -27,6 +27,38 @@ describe("renderHeadingText", () => {
 });
 
 describe("extractHeadings", () => {
+  it("uses autolink text when generating heading anchors", () => {
+    const headings = extractHeadings([
+      "# <https://example.org>",
+      "## See <mailto:a@example.org>",
+      "## <a+b@example.org>",
+      "# <https://example.org>",
+    ].join("\n"));
+    assert.deepEqual(headings.map(({ text, slug }) => [text, slug]), [
+      ["https://example.org", "httpsexampleorg"],
+      ["See mailto:a@example.org", "see-mailtoaexampleorg"],
+      ["a+b@example.org", "abexampleorg"],
+      ["https://example.org", "httpsexampleorg-1"],
+    ]);
+  });
+
+  it("distinguishes autolinks from literal angle brackets and HTML tags", () => {
+    const markdown = [
+      "# <https://example.org/a*b_>",
+      "# <https://example.org/?a=&amp;b>",
+      "# `<https://example.org>`",
+      "# \\<https://example.org>",
+      "# Use <em>emphasis</em>",
+    ].join("\n");
+    assert.deepEqual(extractHeadings(markdown).map(({ text }) => text), [
+      "https://example.org/a*b_",
+      "https://example.org/?a=&amp;b",
+      "<https://example.org>",
+      "<https://example.org>",
+      "Use emphasis",
+    ]);
+  });
+
   it("reads ATX headings and closing hashes", () => {
     const headings = extractHeadings("# Title\n\ntext\n\n## Section ##\n###not a heading\n    # code\n");
     assert.deepEqual(
